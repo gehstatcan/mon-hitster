@@ -207,6 +207,162 @@ const Game = (() => {
       .sort((a, b) => b.score - a.score);
   }
 
+  // ── Paquet de cartes à partir de la banque ────────────────
+
+  const DAY_MS = 24 * 3600 * 1000;
+  const HISTORY_DAYS = 30;          // une chanson jouée retrouve sa chance normale en 30 jours
+  const HISTORY_RESET_SHARE = 0.75; // 75 % des chansons disponibles jouées → historique remis à zéro
+  const MIN_WEIGHT = 0.1;           // chance juste après avoir été jouée (10 % de la normale)
+
+  function _norm(s) {
+    return String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '')
+      .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  }
+
+  // Titre et artiste « propres » d'une fiche de banque :
+  // ceux trouvés sur MusicBrainz, sinon ceux de notre nettoyage, sinon le titre YouTube.
+  function displayInfo(entry) {
+    const split = s => {
+      const i = String(s || '').indexOf(' — ');
+      return i > 0 ? { artist: s.slice(0, i).trim(), title: s.slice(i + 3).trim() } : null;
+    };
+    const q = split(entry.query);
+    const mb = split(entry.mbMatch);
+    let title = mb?.title || q?.title || entry.title || '';
+    // Single double « Hey Jude / Revolution » : garder la partie qui correspond au titre cherché
+    if (mb && q && title.includes(' / ')) {
+      const part = title.split(/\s+\/\s+/).find(p => _norm(p) === _norm(q.title));
+      title = part || q.title;
+    }
+    return { title, artist: mb?.artist || q?.artist || entry.artist || '' };
+  }
+
+  // Chance d'être tirée selon l'historique (1 = normale)
+  function historyWeight(playedAt, now, resetAt) {
+    if (!playedAt || playedAt <= resetAt) return 1;
+    const days = (now - playedAt) / DAY_MS;
+    return Math.min(1, MIN_WEIGHT + (1 - MIN_WEIGHT) * days / HISTORY_DAYS);
+  }
+
+  // Tirage pondéré sans remise (méthode d'Efraimidis-Spirakis)
+  function _weightedSample(ids, weightOf, k, random) {
+    return ids
+      .map(id => ({ id, key: Math.pow(random(), 1 / Math.max(weightOf(id), 1e-6)) }))
+      .sort((a, b) => b.key - a.key)
+      .slice(0, k)
+      .map(x => x.id);
+  }
+
+  // Prépare le paquet d'une partie.
+  //   songsById      : /songs (fiches de banque)
+  //   selection      : [{ id: idListe, pct: nombre ou null }]
+  //   minYear/maxYear: plage d'années
+  //   history        : /history { idVidéo: date de dernière partie }, historyResetAt : date de remise à zéro
+  // Renvoie { songs, available, historyReset }
+  function buildDeck({ songsById, selection, minYear, maxYear, history = {}, historyResetAt = 0,
+                       now = Date.now(), max = 80, random = Math.random }) {
+    // 1. Chansons jouables de chaque liste cochée, regroupées par chanson :
+    //    plusieurs vidéos d'une même chanson ne donnent qu'une seule carte possible.
+    //    (Dans la suite, on manipule des « clés de chanson », pas des vidéos.)
+    const videosOf = {};   // clé de chanson → vidéos jouables dans la sélection
+    const pools = selection.map(sel => {
+      const keys = new Set();
+      for (const [id, e] of Object.entries(songsById || {})) {
+        if (!e.playlists?.[sel.id] || !_isPlayable(e, minYear, maxYear)) continue;
+        const key = songKey(e);
+        keys.add(key);
+        (videosOf[key] ||= new Set()).add(id);
+      }
+      return { ...sel, ids: [...keys] };
+    });
+    const union = Object.keys(videosOf);
+    if (!union.length) return { songs: [], available: 0, historyReset: false };
+
+    // Historique d'une chanson = la partie la plus récente parmi ses vidéos
+    const playedAt = {};
+    for (const key of union) {
+      playedAt[key] = Math.max(0, ...[...videosOf[key]].map(id => history[id] || 0));
+    }
+
+    // 2. Historique : 75 % ou plus des chansons disponibles jouées récemment → remise à zéro
+    const recent = union.filter(key => {
+      const t = playedAt[key];
+      return t && t > historyResetAt && now - t < HISTORY_DAYS * DAY_MS;
+    }).length;
+    const historyReset = recent / union.length >= HISTORY_RESET_SHARE;
+    const weightOf = key => historyReset ? 1 : historyWeight(playedAt[key], now, historyResetAt);
+
+    // 3. Répartition entre les listes
+    let chosen;
+    const hasPct = pools.some(p => p.pct > 0);
+    if (!hasPct) {
+      // Aucun % : tirage parmi toutes les chansons cochées
+      chosen = _weightedSample(union, weightOf, Math.min(max, union.length), random);
+    } else {
+      // Les listes sans % se partagent à parts égales ce qui reste
+      const filled = pools.filter(p => p.pct > 0).reduce((s, p) => s + p.pct, 0);
+      const empty = pools.filter(p => !(p.pct > 0)).length;
+      const share = empty ? Math.max(0, 100 - filled) / empty : 0;
+      const pcts = pools.map(p => (p.pct > 0 ? p.pct : share));
+      const totalPct = pcts.reduce((s, x) => s + x, 0) || 1;
+      const fractions = pcts.map(x => x / totalPct);
+
+      // Nombre total qui respecte les proportions sans dépasser la taille de chaque liste
+      let total = Math.min(max, union.length);
+      pools.forEach((p, i) => { if (fractions[i] > 0) total = Math.min(total, Math.floor(p.ids.length / fractions[i])); });
+      total = Math.max(1, total);
+
+      const taken = new Set();
+      chosen = [];
+      pools.forEach((p, i) => {
+        const want = Math.round(total * fractions[i]);
+        if (!want) return;
+        const free = p.ids.filter(id => !taken.has(id));   // une chanson dans 2 listes ne sort qu'une fois
+        for (const id of _weightedSample(free, weightOf, want, random)) { taken.add(id); chosen.push(id); }
+      });
+    }
+
+    // 4. Cartes, mélangées (une vidéo au hasard pour chaque chanson retenue)
+    const songs = chosen.map(key => {
+      const videos = [...videosOf[key]];
+      const id = videos[Math.floor(random() * videos.length)];
+      const e = songsById[id];
+      const { title, artist } = displayInfo(e);
+      return { id, title, artist, year: e.year, thumb: e.thumb || '' };
+    });
+    for (let i = songs.length - 1; i > 0; i--) {
+      const j = Math.floor(random() * (i + 1));
+      [songs[i], songs[j]] = [songs[j], songs[i]];
+    }
+    return { songs, available: union.length, historyReset };
+  }
+
+  function _isPlayable(e, minYear, maxYear) {
+    return !e.excluded && e.year >= minYear && e.year <= maxYear;
+  }
+
+  // Identité d'une chanson, indépendante de la vidéo : artiste principal + titre propre,
+  // simplifiés. « Hey Jude » en clip et en version paroles → même clé.
+  // L'artiste évite de confondre deux chansons du même titre (Hello d'Adele / de Lionel Richie).
+  function songKey(entry) {
+    const { title, artist } = displayInfo(entry);
+    const mainArtist = String(artist).split(/\s+(?:feat\.?|ft\.?|featuring|&|and|et|x|avec)\s+|,|\//i)[0];
+    const cleanTitle = String(title).replace(/[\(\[][^\)\]]*[\)\]]/g, ' ');
+    return _norm(mainArtist) + '|' + _norm(cleanTitle);
+  }
+
+  // Nombre de chansons jouables (une seule fois par chanson) pour une sélection et une plage d'années
+  function countAvailable(songsById, playlistIds, minYear, maxYear) {
+    const set = new Set(playlistIds);
+    const keys = new Set();
+    for (const e of Object.values(songsById || {})) {
+      if (_isPlayable(e, minYear, maxYear) && Object.keys(e.playlists || {}).some(id => set.has(id))) {
+        keys.add(songKey(e));
+      }
+    }
+    return keys.size;
+  }
+
   return {
     makeCode,
     makePlayerId,
@@ -219,6 +375,11 @@ const Game = (() => {
     checkPlacement,
     applyResult,
     getScoresSorted,
+    buildDeck,
+    countAvailable,
+    displayInfo,
+    songKey,
+    historyWeight,
     PLAYER_COLORS,
   };
 })();

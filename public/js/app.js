@@ -66,13 +66,9 @@ const App = (() => {
     state.myId = sessionStorage.getItem('hitster_id') || Game.makePlayerId();
     sessionStorage.setItem('hitster_id', state.myId);
 
-    // Pré-remplir la clé API depuis localStorage
+    // Clé API mémorisée par erreur (ex. l'adresse du site) : on l'oublie
     const savedKey = localStorage.getItem('hitster_apikey') || '';
-    if (isValidApiKey(savedKey)) $('host-api-key').value = savedKey;
-    else if (savedKey) localStorage.removeItem('hitster_apikey');  // valeur mémorisée par erreur
-
-    // Initialiser les lignes de playlists
-    _renderPlaylistRows();
+    if (savedKey && !isValidApiKey(savedKey)) localStorage.removeItem('hitster_apikey');
 
     // Mettre à jour le label et le bouton selon le mode choisi
     document.querySelectorAll('input[name="game-mode"]').forEach(radio => {
@@ -102,7 +98,6 @@ const App = (() => {
   }
 
   // ── Navigation ─────────────────────────────────────────────
-  function showCreate() { go('create'); }
 
   function showJoin(prefillCode = '') {
     go('join');
@@ -154,39 +149,14 @@ const App = (() => {
     if (names.length < 2) { toast('Entre au moins 2 noms de joueurs', 'error'); return; }
 
     const s = state.localSettings;
-    $('local-loading').style.display = 'flex';
-
-    let result;
-    try {
-      result = await YouTube.loadSongs({
-        apiKey: s.apiKey,
-        accessToken: state.accessToken,
-        useLiked: false,
-        usePlaylists: false,
-        playlistUrls: s.playlistUrls,
-        playlistPcts: s.playlistPcts,
-        minYear: s.minYear,
-        onProgress: msg => { $('local-loading-msg').textContent = msg; },
-      });
-    } catch (e) {
-      $('local-loading').style.display = 'none';
-      toast('Erreur de chargement : ' + e.message, 'error');
-      return;
-    }
-
-    $('local-loading').style.display = 'none';
-    if (result.warnings?.length) result.warnings.forEach(w => toast(w, 'error'));
-    if (!result.songs.length) {
-      toast('Aucune chanson chargée. Ajoute au moins une playlist.', 'error');
-      return;
-    }
+    if (!s?.songs?.length) { toast('Aucune chanson : reviens au formulaire', 'error'); go('create'); return; }
 
     const hostId = Game.makePlayerId();
     let gs = Game.createGameState({
       hostId,
       hostName: names[0],
       winScore: s.winScore,
-      songs: result.songs,
+      songs: s.songs,
       showInfo: s.showInfo,
       showVideo: s.showVideo,
       listenSec: s.listenSec,
@@ -244,26 +214,9 @@ const App = (() => {
   async function _placeLocal(position) {
     clearListenTimer();
     const gs = state.gameState;
-    let song = Game.getCurrentSong(gs);
+    const song = Game.getCurrentSong(gs);
     const me = gs.players[state.myId];
     if (!song || !me) return;
-
-    const userYear = getUserCorrectedYear(song.artist, song.title);
-    if (userYear) {
-      song = { ...song, year: userYear };
-      gs.songs[gs.songIndex] = song;
-      state.mbYearPromise = null;
-    } else if (state.mbYearPromise) {
-      const mbYear = await Promise.race([
-        state.mbYearPromise,
-        new Promise(r => setTimeout(() => r(null), 3000)),
-      ]);
-      state.mbYearPromise = null;
-      if (mbYear && mbYear !== song.year) {
-        song = { ...song, year: mbYear };
-        gs.songs[gs.songIndex] = song;
-      }
-    }
 
     const correct = Game.checkPlacement(me.timeline || [], song, position);
     state.lastPlacement = { position, song, oldTimeline: me.timeline || [], correct, playerId: state.myId };
@@ -275,22 +228,12 @@ const App = (() => {
     // Mode local : le bouton "Continuer" gère l'avance, pas de timer
   }
 
-  // ── Playlist rows ──────────────────────────────────────────
-  const PL_DATA_KEY = 'hitster_playlist_data';
+  // ── Choix des listes (création de partie) ──────────────────
+  // Les chansons viennent de la bibliothèque (Firebase) : plus de clé API
+  // ni de lien YouTube à la création. Voir Game.buildDeck pour le tirage.
 
-  function _renderPlaylistRows() {
-    let data = [];
-    try { data = JSON.parse(localStorage.getItem(PL_DATA_KEY) || '[]'); } catch {}
-    // Compat ancien format (textarea)
-    if (!data.length) {
-      const oldUrls = (localStorage.getItem('hitster_playlist_urls') || '').split('\n').map(u => u.trim()).filter(Boolean);
-      if (oldUrls.length) data = oldUrls.map(url => ({ url, pct: Math.round(100 / oldUrls.length) }));
-    }
-    if (!data.length) data = [{ url: '', pct: 100 }];
-    $('playlist-rows').innerHTML = '';
-    data.forEach(({ url, pct }) => _addPlaylistRowEl(url, pct));
-    _updatePlaylistTotal();
-  }
+  const CREATE_PREFS_KEY = 'hitster_create_prefs';
+  let _createData = { playlists: {}, songs: {}, history: {}, historyResetAt: 0 };
 
   function _extractPlaylistId(rawUrl) {
     try {
@@ -299,108 +242,134 @@ const App = (() => {
     } catch { return null; }
   }
 
-  function _addPlaylistRowEl(url = '', pct = null) {
-    const container = $('playlist-rows');
-    const count = container.children.length;
-    const defaultPct = pct ?? Math.round(100 / (count + 1));
+  function _defaultMaxYear() { return new Date().getFullYear(); }
 
-    const wrap = document.createElement('div');
-    wrap.className = 'playlist-row-wrap';
-
-    const row = document.createElement('div');
-    row.className = 'playlist-row';
-    row.innerHTML = `<input type="text" class="pl-url" placeholder="https://...?list=PL…"
-        value="${esc(url)}"
-        style="flex:1;min-width:0;background:var(--surface2);border:1px solid var(--border);
-          border-radius:var(--radius-sm);color:var(--text);padding:8px 10px;
-          font-size:11px;font-family:'DM Mono',monospace;" />
-      <input type="number" class="pl-pct" value="${defaultPct}" min="1" max="100"
-        oninput="App.updatePlaylistTotal()"
-        style="width:54px;text-align:center;font-family:'DM Mono',monospace;font-size:13px;" />
-      <span style="font-size:13px;color:var(--text-dim);flex-shrink:0;">%</span>
-      <button class="btn-remove" onclick="this.closest('.playlist-row-wrap').remove();App.updatePlaylistTotal()">✕</button>`;
-
-    const nameEl = document.createElement('div');
-    nameEl.className = 'pl-name';
-    nameEl.style.cssText = 'font-size:11px;color:var(--text-dim);padding:2px 2px 4px;min-height:16px;';
-
-    wrap.appendChild(row);
-    wrap.appendChild(nameEl);
-    container.appendChild(wrap);
-
-    const urlInput = row.querySelector('.pl-url');
-
-    async function _fetchAndShowName() {
-      App.updatePlaylistTotal();
-      const plId = _extractPlaylistId(urlInput.value);
-      if (!plId) { nameEl.textContent = ''; return; }
-      const apiKey = ($('host-api-key') || {}).value?.trim();
-      if (!isValidApiKey(apiKey)) { nameEl.textContent = ''; return; }
-      nameEl.textContent = '…';
-      const title = await YouTube.fetchPlaylistName(plId, apiKey);
-      nameEl.textContent = title || '';
+  async function showCreate() {
+    go('create');
+    if (!$('opt-max-year').value) $('opt-max-year').value = _defaultMaxYear();
+    $('create-playlists').innerHTML = '<p class="lib-hint">Chargement des listes…</p>';
+    await initFirebase();
+    try {
+      const { ref, get } = window._fbImports;
+      const [pl, songs, hist, reset] = await Promise.all([
+        get(ref(getDb(), 'playlists')), get(ref(getDb(), 'songs')),
+        get(ref(getDb(), 'history')), get(ref(getDb(), 'historyResetAt')),
+      ]);
+      _createData = { playlists: pl.val() || {}, songs: songs.val() || {}, history: hist.val() || {}, historyResetAt: reset.val() || 0 };
+    } catch (e) {
+      console.error('Lecture de la bibliothèque impossible :', e);
+      $('create-playlists').innerHTML = '<p class="lib-hint">Impossible de lire les listes. Réessaie plus tard.</p>';
+      return;
     }
-
-    let _debounceTimer;
-    urlInput.addEventListener('input', () => {
-      clearTimeout(_debounceTimer);
-      _debounceTimer = setTimeout(_fetchAndShowName, 600);
-    });
-
-    if (url) _fetchAndShowName();
-
-    _updatePlaylistTotal();
+    _renderCreatePlaylists();
   }
 
-  function addPlaylistRow() {
-    if ($('playlist-rows').children.length >= 6) { toast('Maximum 6 playlists', 'error'); return; }
-    _addPlaylistRowEl('', null);
-    $('playlist-rows').lastElementChild.querySelector('.pl-url').focus();
+  function _renderCreatePlaylists() {
+    const ids = Object.keys(_createData.playlists)
+      .sort((a, b) => (_createData.playlists[a].name || '').localeCompare(_createData.playlists[b].name || ''));
+    if (!ids.length) {
+      $('create-playlists').innerHTML = `<p class="lib-hint">Aucune liste dans la bibliothèque pour l'instant.
+        L'administrateur doit en ajouter (accueil → 📚 Bibliothèque).</p>`;
+      updateCreateCount();
+      return;
+    }
+    let prefs = {};
+    try { prefs = JSON.parse(localStorage.getItem(CREATE_PREFS_KEY) || '{}'); } catch {}
+    const checked = new Set(prefs.ids || []);
+    const pcts = prefs.pcts || {};
+
+    $('create-playlists').innerHTML = ids.map(id => {
+      const p = _createData.playlists[id];
+      const n = Game.countAvailable(_createData.songs, [id], 1900, 2100);
+      return `
+        <div class="create-pl-row">
+          <label class="create-pl-check">
+            <input type="checkbox" class="create-pl-box" data-id="${id}" ${checked.has(id) ? 'checked' : ''}
+              onchange="App.updateCreateCount()" />
+            <span><b>${esc(p.name)}</b> <span class="create-pl-n">${n} chansons</span></span>
+          </label>
+          <input type="number" class="create-pl-pct" data-id="${id}" min="1" max="100" placeholder="%"
+            value="${pcts[id] || ''}" oninput="App.updateCreateCount()" />
+        </div>`;
+    }).join('');
+    updateCreateCount();
   }
 
-  function updatePlaylistTotal() { _updatePlaylistTotal(); }
+  // Sélection du formulaire : { selection: [{id, pct}], minYear, maxYear }
+  function _getCreateSelection() {
+    const pctOf = id => parseInt(document.querySelector(`.create-pl-pct[data-id="${id}"]`)?.value) || null;
+    const selection = Array.from(document.querySelectorAll('.create-pl-box:checked'))
+      .map(box => ({ id: box.dataset.id, pct: pctOf(box.dataset.id) }));
+    const minYear = parseInt($('opt-min-year').value) || 1900;
+    const maxYear = parseInt($('opt-max-year').value) || _defaultMaxYear();
+    return { selection, minYear, maxYear };
+  }
 
-  function _updatePlaylistTotal() {
-    const total = Array.from(document.querySelectorAll('.pl-pct'))
-      .reduce((s, el) => s + (parseInt(el.value) || 0), 0);
-    const el = $('playlist-total-pct');
-    const note = $('playlist-pct-note');
+  // Compteur « N chansons disponibles » (et mémorise les choix pour la prochaine fois)
+  function updateCreateCount() {
+    const { selection, minYear, maxYear } = _getCreateSelection();
+    const pcts = {};
+    selection.forEach(s => { if (s.pct) pcts[s.id] = s.pct; });
+    localStorage.setItem(CREATE_PREFS_KEY, JSON.stringify({ ids: selection.map(s => s.id), pcts }));
+    const el = $('create-count');
     if (!el) return;
-    el.textContent = total;
-    el.style.color = total === 100 ? 'var(--text)' : 'var(--accent)';
-    if (note) note.textContent = total !== 100 ? '→ normalisé à 100%' : '';
+    if (!selection.length) { el.textContent = 'Coche au moins une liste.'; return; }
+    const n = Game.countAvailable(_createData.songs, selection.map(s => s.id), minYear, maxYear);
+    el.textContent = `${n} chanson${n > 1 ? 's' : ''} disponible${n > 1 ? 's' : ''}` +
+      (n > 80 ? ' (une partie en tire 80)' : '');
   }
 
-  function _getPlaylistData() {
-    return Array.from(document.querySelectorAll('.playlist-row')).map(row => ({
-      url: row.querySelector('.pl-url')?.value.trim() || '',
-      pct: parseInt(row.querySelector('.pl-pct')?.value) || 0,
-    })).filter(d => d.url);
+  // Prépare le paquet ; remet l'historique à zéro si la règle des 75 % s'applique.
+  // Renvoie la liste des cartes, ou null (avec un message) si impossible.
+  async function _buildDeckFromForm() {
+    const { selection, minYear, maxYear } = _getCreateSelection();
+    if (!selection.length) { toast('Coche au moins une liste de lecture', 'error'); return null; }
+    if (minYear > maxYear) { toast('L\'année de début doit précéder l\'année de fin', 'error'); return null; }
+    const deck = Game.buildDeck({
+      songsById: _createData.songs, selection, minYear, maxYear,
+      history: _createData.history, historyResetAt: _createData.historyResetAt,
+    });
+    if (!deck.songs.length) { toast('Aucune chanson disponible avec ces choix', 'error'); return null; }
+    if (deck.historyReset) {
+      try {
+        const { ref, set, serverTimestamp } = window._fbImports;
+        await set(ref(getDb(), 'historyResetAt'), serverTimestamp());
+        toast('Presque tout a été joué récemment : historique remis à zéro');
+      } catch (e) {
+        console.warn('Remise à zéro de l\'historique refusée :', e);
+      }
+    }
+    return deck.songs;
+  }
+
+  // Note la date de passage d'une chanson dans l'historique partagé
+  function _recordHistory(videoId) {
+    if (!videoId) return;
+    waitForFirebase(async () => {
+      try {
+        const { ref, set, serverTimestamp } = window._fbImports;
+        await set(ref(getDb(), 'history/' + videoId), serverTimestamp());
+      } catch (e) {
+        console.warn('Historique non enregistré :', e.message);
+      }
+    });
   }
 
   // ── Create game ────────────────────────────────────────────
   async function createGame() {
     const name = $('host-name').value.trim();
-    const apiKey = $('host-api-key').value.trim();
     const mode = document.querySelector('input[name="game-mode"]:checked')?.value || 'multi';
-    if (apiKey && !isValidApiKey(apiKey)) { toast(API_KEY_ERROR, 'error'); return; }
+    const settings = {
+      winScore: parseInt($('win-val').textContent) || 10,
+      showInfo: $('opt-show-info').checked,
+      showVideo: $('opt-show-video').checked,
+      listenSec: parseInt($('opt-listen-sec').value) || 30,
+    };
 
     if (mode === 'local') {
-      const plData = _getPlaylistData();
-      if (plData.length) localStorage.setItem(PL_DATA_KEY, JSON.stringify(plData));
-      state.localSettings = {
-        apiKey,
-        playlistUrls: plData.map(d => d.url).join('\n'),
-        playlistPcts: plData.map(d => d.pct),
-        winScore: parseInt($('win-val').textContent) || 10,
-        showInfo: $('opt-show-info').checked,
-        showVideo: $('opt-show-video').checked,
-        listenSec: parseInt($('opt-listen-sec').value) || 30,
-        minYear: parseInt($('opt-min-year').value) || 1950,
-        firstPlayerName: name,
-      };
-      state.apiKey = apiKey;
-      if (apiKey) localStorage.setItem('hitster_apikey', apiKey);
+      const songs = await _buildDeckFromForm();
+      if (!songs) return;
+      state.localSettings = { ...settings, songs, firstPlayerName: name };
       renderLocalSetup();
       go('local-setup');
       return;
@@ -415,60 +384,26 @@ const App = (() => {
       toast('Connexion au serveur impossible, réessaie plus tard', 'error');
       return;
     }
+    const songs = await _buildDeckFromForm();
+    if (!songs) return;
     const code = await _findFreeCode();
     if (!code) { toast('Impossible de réserver un code de partie, réessaie', 'error'); return; }
     state.gameCode = code;
-    state.winScore = parseInt($('win-val').textContent) || 10;
+    state.winScore = settings.winScore;
 
     go('lobby');
     $('lobby-code').textContent = code;
-    $('loading-songs').style.display = 'flex';
+    $('loading-songs').style.display = 'none';
     $('start-btn').style.display = 'none';
     $('lobby-waiting').style.display = 'none';
 
-    // Load songs
-    // Mémorise la clé API pour la résolution des vidéos pendant la partie
-    state.apiKey = apiKey;
-    if (apiKey) localStorage.setItem('hitster_apikey', apiKey);
-    const plData = _getPlaylistData();
-    if (plData.length) localStorage.setItem(PL_DATA_KEY, JSON.stringify(plData));
-
-    const result = await YouTube.loadSongs({
-      apiKey,
-      accessToken: state.accessToken,
-      useLiked: false,
-      usePlaylists: false,
-      playlistUrls: plData.map(d => d.url).join('\n'),
-      playlistPcts: plData.map(d => d.pct),
-      minYear: parseInt($('opt-min-year').value) || 1950,
-      onProgress: msg => { $('loading-msg').textContent = msg; },
-    });
-    const songs = result.songs;
-
-    $('loading-songs').style.display = 'none';
-
-    // Afficher les avertissements playlist
-    if (result.warnings?.length) {
-      result.warnings.forEach(w => toast(w, 'error'));
-    }
-
-    if (!songs.length) {
-      toast('Aucune chanson chargée. Ajoute au moins une playlist publique dans le formulaire.', 'error');
-      return;
-    }
-
-    // Create Firebase state
     const gs = Game.createGameState({
       hostId: state.myId,
       hostUid: getUid(),
       hostName: name,
-      winScore: state.winScore,
       songs,
-      showInfo: $('opt-show-info').checked,
-      showVideo: $('opt-show-video').checked,
-      listenSec: parseInt($('opt-listen-sec').value) || 30,
+      ...settings,
     });
-    if (apiKey) gs.apiKey = apiKey; // partagé avec tous les joueurs via Firebase
 
     waitForFirebase(async () => {
       const { ref, set } = window._fbImports;
@@ -570,7 +505,6 @@ const App = (() => {
       state.unsubscribe = onValue(gameRef, snap => {
         if (!snap.exists()) return;
         state.gameState = snap.val();
-        if (state.gameState.apiKey) state.apiKey = state.gameState.apiKey;
         onStateUpdate(state.gameState);
       });
     });
@@ -767,37 +701,12 @@ const App = (() => {
 
   // ── Draw card ──────────────────────────────────────────────
   async function drawCard() {
-    let gs = state.gameState;
-    let song = Game.getCurrentSong(gs);
+    const gs = state.gameState;
+    const song = Game.getCurrentSong(gs);
     if (!song) { toast('Plus de chansons !', 'error'); return; }
 
-    // Pré-vérifie MB pour les chansons dont l'année vient de l'upload YouTube (peu fiable)
-    while (song.yearSource === 'upload') {
-      const mbYear = await Promise.race([
-        YouTube.lookupYearMB(song.title, song.artist),
-        new Promise(r => setTimeout(() => r(null), 3000)),
-      ]);
-      if (mbYear) {
-        song = { ...song, year: mbYear };
-        gs = { ...gs };
-        gs.songs[gs.songIndex] = song;
-        state.gameState = gs;
-        break;
-      }
-      // MB introuvable → passer à la chanson suivante silencieusement
-      const newIndex = (gs.songIndex || 0) + 1;
-      gs = { ...gs, songIndex: newIndex };
-      state.gameState = gs;
-      if (!state.localMode) {
-        const idx = newIndex;
-        waitForFirebase(async () => {
-          const { ref, update } = window._fbImports;
-          await update(ref(getDb(), 'games/' + state.gameCode), { songIndex: idx });
-        });
-      }
-      song = Game.getCurrentSong(gs);
-      if (!song) { toast('Plus de chansons !', 'error'); return; }
-    }
+    // L'année vient de la banque : plus aucune recherche pendant la partie
+    _recordHistory(song.id);
 
     showPhase('place');
     startListenTimer(gs.listenSec || 90);
@@ -822,20 +731,11 @@ const App = (() => {
     const me = gs.players[state.myId];
     renderTimelineInteractive($('timeline-interactive'), me?.timeline || [], song);
 
-    // Résolution de l'ID YouTube (peut être null pour les chansons du catalogue)
+    // Lecteur YouTube intégré (pas besoin de clé API)
     const wrap = $('yt-wrap');
     const frame = $('yt-frame');
-    frame.src = '';
-    wrap.innerHTML = `<div style="display:flex;align-items:center;justify-content:center;gap:10px;height:60px;color:var(--text-muted);font-size:13px;">
-      <div class="spinner"></div> Chargement de la vidéo…
-    </div>`;
-
-    const apiKey = state.apiKey || localStorage.getItem('hitster_apikey') || '';
-
-    // Lance la recherche MusicBrainz en arrière-plan pendant que le joueur écoute
-    state.mbYearPromise = YouTube.lookupYearMB(song.title, song.artist);
-
-    const videoId = await YouTube.resolveVideoId(song, apiKey);
+    if (frame) frame.src = '';
+    const videoId = song.id;
 
     if (videoId) {
       const start = 30;
@@ -926,27 +826,9 @@ const App = (() => {
     if (state.localMode) { await _placeLocal(position); return; }
     clearListenTimer();
     const gs = state.gameState;
-    let song = Game.getCurrentSong(gs);
+    const song = Game.getCurrentSong(gs);
     const me = gs.players[state.myId];
     if (!song || !me) return;
-
-    // Correction manuelle sauvegardée en priorité sur MusicBrainz
-    const userYear = getUserCorrectedYear(song.artist, song.title);
-    if (userYear) {
-      song = { ...song, year: userYear };
-      gs.songs[gs.songIndex] = song;
-      state.mbYearPromise = null;
-    } else if (state.mbYearPromise) {
-      const mbYear = await Promise.race([
-        state.mbYearPromise,
-        new Promise(r => setTimeout(() => r(null), 3000)),
-      ]);
-      state.mbYearPromise = null;
-      if (mbYear && mbYear !== song.year) {
-        song = { ...song, year: mbYear };
-        gs.songs[gs.songIndex] = song;
-      }
-    }
 
     const correct = Game.checkPlacement(me.timeline || [], song, position);
     state.lastPlacement = { position, song, oldTimeline: me.timeline || [], correct, playerId: state.myId };
@@ -1003,8 +885,8 @@ const App = (() => {
     // Bouton Continuer
     $('result-next-btn').style.display = 'block';
 
-    // Réinitialiser le widget de correction
-    $('year-correction-wrap').style.display = 'flex';
+    // Réinitialiser le widget de correction (réservé à l'administrateur : il écrit dans la banque)
+    $('year-correction-wrap').style.display = _admin.isAdmin ? 'flex' : 'none';
     $('year-correction-form').style.display = 'none';
     $('btn-year-correct').style.display = '';
     $('btn-year-correct').textContent = 'Corriger l\'année ✎';
@@ -1069,12 +951,8 @@ const App = (() => {
     try { return JSON.parse(localStorage.getItem(YEAR_CORRECTIONS_KEY) || '{}'); } catch { return {}; }
   }
 
-  function saveYearCorrection(artist, title, year) {
-    const c = getYearCorrections();
-    c[`${artist}|||${title}`] = year;
-    localStorage.setItem(YEAR_CORRECTIONS_KEY, JSON.stringify(c));
-  }
-
+  // Anciennes corrections gardées dans le navigateur (avant la banque) :
+  // seulement lues, pour être transférées dans la banque lors d'une synchro.
   function getUserCorrectedYear(artist, title) {
     return getYearCorrections()[`${artist}|||${title}`] || null;
   }
@@ -1116,6 +994,22 @@ const App = (() => {
     }, 4000);
   }
 
+  // Correction en partie (admin) : enregistrée dans la banque comme correction manuelle
+  function _saveYearToBank(videoId, year) {
+    if (!_admin.isAdmin || !videoId) return;
+    waitForFirebase(async () => {
+      try {
+        const { ref, get } = window._fbImports;
+        const prev = (await get(ref(getDb(), 'songs/' + videoId))).val();
+        if (!prev) return;
+        await _saveEntry(videoId, _manualEntry(_songFromEntry(prev), prev, year));
+      } catch (e) {
+        console.error('Correction non enregistrée dans la banque :', e);
+        toast('Correction non enregistrée dans la banque', 'error');
+      }
+    });
+  }
+
   function applyYearCorrection() {
     const newYear = parseInt($('year-correction-input').value);
     if (!newYear || newYear < 1950 || newYear > new Date().getFullYear()) {
@@ -1125,7 +1019,7 @@ const App = (() => {
     const lp = state.lastPlacement;
     if (!lp) { toast('Aucun placement à corriger', 'error'); return; }
 
-    saveYearCorrection(lp.song.artist, lp.song.title, newYear);
+    _saveYearToBank(lp.song.id, newYear);
 
     const correctedSong = { ...lp.song, year: newYear };
     const isNowCorrect = Game.checkPlacement(lp.oldTimeline, correctedSong, lp.position);
@@ -1659,6 +1553,20 @@ const App = (() => {
     }
   }
 
+  // Remise à zéro de l'historique : les parties jouées avant cette date sont ignorées
+  async function clearHistory() {
+    if (!_admin.isAdmin) return;
+    if (!confirm('Effacer l\'historique des parties ?\nToutes les chansons retrouveront la même chance d\'être tirées.')) return;
+    try {
+      const { ref, set, serverTimestamp } = window._fbImports;
+      await set(ref(getDb(), 'historyResetAt'), serverTimestamp());
+      toast('Historique effacé');
+    } catch (e) {
+      console.error('Effacement de l\'historique refusé :', e);
+      toast('Effacement refusé', 'error');
+    }
+  }
+
   // ── Écran des chansons d'une liste ──
 
   function openPlaylistSongs(plId) {
@@ -1875,14 +1783,14 @@ const App = (() => {
   return {
     go, showCreate, showJoin, stepWin, startOAuth,
     createGame, joinGame, shareCode, startGame,
-    addPlaylistRow, updatePlaylistTotal,
+    updateCreateCount,
     addLocalPlayer, startLocalGame, localReady,
     drawCard, _place, cancelCard,
     toggleYearCorrection, applyYearCorrection, resultNext,
     toggleInfo, toggleVideo,
     adminSignIn, adminSignOut, copyUid,
     openLibrary, addLibraryPlaylist, syncLibraryPlaylist, renameLibraryPlaylist, deleteLibraryPlaylist,
-    saveLibraryRename, cancelLibraryRename,
+    saveLibraryRename, cancelLibraryRename, clearHistory,
     openPlaylistSongs, closePlaylistSongs, renderSongChecks, copySongChecks,
     retryFailedSongs, retryNotFoundSongs, saveManualYear, toggleExclude,
   };

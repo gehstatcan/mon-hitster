@@ -9,16 +9,6 @@ const YouTube = (() => {
   // réédition. L'année provisoire est celle de la mise en ligne, et l'année
   // réelle vient de MusicBrainz.
 
-  // ── Extraction d'IDs depuis des URLs de playlists ─────────
-  function extractPlaylistIds(text) {
-    const ids = [];
-    for (const line of text.split('\n')) {
-      const match = line.match(/[?&]list=([A-Za-z0-9_-]+)/);
-      if (match) ids.push(match[1]);
-    }
-    return ids;
-  }
-
   // Playlists auto-générées par YTM/YouTube (privées, nécessitent OAuth)
   const RESTRICTED_PREFIXES = ['LR', 'LM', 'RD', 'LL', 'FL', 'WL'];
 
@@ -135,30 +125,6 @@ const YouTube = (() => {
     }
 
     return { songs, warnings };
-  }
-
-  // ── Cache localStorage pour les IDs trouvés via recherche ──
-  const CACHE_KEY = 'hitster_vid_cache_v1';
-  const MB_CACHE_KEY = 'hitster_mb_cache_v3'; // v3 : single d'abord, puis enregistrement filtré
-
-  function getCache() {
-    try { return JSON.parse(localStorage.getItem(CACHE_KEY) || '{}'); }
-    catch { return {}; }
-  }
-
-  function saveCache(cache) {
-    try { localStorage.setItem(CACHE_KEY, JSON.stringify(cache)); }
-    catch {}
-  }
-
-  function getMbCache() {
-    try { return JSON.parse(localStorage.getItem(MB_CACHE_KEY) || '{}'); }
-    catch { return {}; }
-  }
-
-  function saveMbCache(cache) {
-    try { localStorage.setItem(MB_CACHE_KEY, JSON.stringify(cache)); }
-    catch {}
   }
 
   // ── MusicBrainz : année de sortie réelle ──────────────────
@@ -429,65 +395,6 @@ const YouTube = (() => {
     return result;
   }
 
-  // Année MusicBrainz déjà mémorisée sur cet appareil (ou null)
-  function getCachedYearMB(title, artist) {
-    return getMbCache()[`${artist}|||${title}`] || null;
-  }
-
-  // Version utilisée en jeu : cache d'abord, puis MusicBrainz
-  async function lookupYearMB(title, artist) {
-    const cached = getCachedYearMB(title, artist);
-    if (cached) return cached;
-
-    const { year } = await queryMB(title, artist);
-    if (year) {
-      const cache = getMbCache();
-      cache[`${artist}|||${title}`] = year;
-      saveMbCache(cache);
-    }
-    return year;
-  }
-
-  //   1. L'ID est déjà dans la chanson → retourne-le
-  //   2. Cache local → retourne-le
-  //   3. Recherche YouTube API → met en cache et retourne
-  //   4. Pas de clé API → retourne null
-  async function resolveVideoId(song, apiKey) {
-    if (song.id) return song.id;
-
-    const key = `${song.artist}|||${song.title}`;
-    const cache = getCache();
-    if (cache[key]) return cache[key];
-
-    if (!apiKey) return null;
-
-    try {
-      const q = encodeURIComponent(`${song.artist} ${song.title} official`);
-      const url = `https://www.googleapis.com/youtube/v3/search?part=snippet&q=${q}&type=video&videoCategoryId=10&maxResults=1&key=${apiKey}`;
-      const r = await fetch(url);
-      if (!r.ok) return null;
-      const data = await r.json();
-      const videoId = data.items?.[0]?.id?.videoId;
-      if (videoId) {
-        cache[key] = videoId;
-        saveCache(cache);
-      }
-      return videoId || null;
-    } catch {
-      return null;
-    }
-  }
-
-  // ── Helpers ────────────────────────────────────────────────
-  async function ytFetch(url, apiKey, accessToken = null) {
-    const headers = {};
-    if (accessToken) headers['Authorization'] = 'Bearer ' + accessToken;
-    const sep = url.includes('?') ? '&' : '?';
-    const r = await fetch(url + sep + 'key=' + apiKey, { headers });
-    if (!r.ok) throw new Error(`YouTube API ${r.status}: ${await r.text()}`);
-    return r.json();
-  }
-
   function parseYear(isoDate) {
     return isoDate ? new Date(isoDate).getFullYear() : null;
   }
@@ -508,121 +415,6 @@ const YouTube = (() => {
       [a[i], a[j]] = [a[j], a[i]];
     }
     return a;
-  }
-
-  // ── Fetch liked videos (needs OAuth) ──────────────────────
-  async function fetchLiked(apiKey, accessToken, onProgress) {
-    let songs = [], pageToken = '', page = 0;
-    while (page < 10) {
-      const url = `https://www.googleapis.com/youtube/v3/videos?part=snippet&myRating=like&maxResults=50${pageToken ? '&pageToken=' + pageToken : ''}`;
-      const data = await ytFetch(url, apiKey, accessToken);
-      if (!data.items?.length) break;
-      for (const v of data.items) {
-        const sn = v.snippet;
-        songs.push({
-          id: v.id,
-          title: sn.title,
-          artist: cleanArtist(sn.channelTitle),
-          thumb: sn.thumbnails?.medium?.url || sn.thumbnails?.default?.url,
-          year: parseYear(sn.publishedAt), yearSource: 'upload',
-        });
-      }
-      onProgress && onProgress(`Chansons likées : ${songs.length} chargées…`);
-      pageToken = data.nextPageToken || '';
-      if (!pageToken) break;
-      page++;
-    }
-    return songs;
-  }
-
-  // ── Fetch playlist videos ──────────────────────────────────
-  async function fetchPlaylists(apiKey, accessToken, onProgress) {
-    const headers = accessToken ? { 'Authorization': 'Bearer ' + accessToken } : {};
-    let playlists = [], ptk = '';
-    while (true) {
-      const url = `https://www.googleapis.com/youtube/v3/playlists?part=snippet&mine=true&maxResults=50${ptk ? '&pageToken=' + ptk : ''}&key=${apiKey}`;
-      const r = await fetch(url, { headers });
-      const data = await r.json();
-      if (!data.items?.length) break;
-      playlists = playlists.concat(data.items);
-      ptk = data.nextPageToken || '';
-      if (!ptk) break;
-    }
-
-    let songs = [];
-    for (const pl of playlists.slice(0, 8)) {
-      onProgress && onProgress(`Playlist "${pl.snippet.title}"…`);
-      let ptk2 = '';
-      while (true) {
-        const url = `https://www.googleapis.com/youtube/v3/playlistItems?part=snippet&playlistId=${pl.id}&maxResults=50${ptk2 ? '&pageToken=' + ptk2 : ''}&key=${apiKey}`;
-        const r = await fetch(url, { headers });
-        const data = await r.json();
-        if (!data.items?.length) break;
-        for (const item of data.items) {
-          const sn = item.snippet;
-          if (sn.resourceId?.videoId) {
-            songs.push({
-              id: sn.resourceId.videoId,
-              title: sn.title,
-              artist: sn.videoOwnerChannelTitle || sn.channelTitle,
-              thumb: sn.thumbnails?.medium?.url || sn.thumbnails?.default?.url,
-              year: parseYear(sn.publishedAt), yearSource: 'upload',
-            });
-          }
-        }
-        ptk2 = data.nextPageToken || '';
-        if (!ptk2) break;
-      }
-    }
-    return songs;
-  }
-
-  // ── Main load function ─────────────────────────────────────
-  async function loadSongs({ apiKey, accessToken, useLiked, usePlaylists, playlistUrls, playlistPcts, minYear, onProgress, all = false }) {
-    let songs = [];
-    const maxYear = new Date().getFullYear() - 3;
-
-    // Playlists publiques collées par l'utilisateur (clé API seule)
-    const playlistWarnings = [];
-    if (playlistUrls) {
-      const ids = extractPlaylistIds(playlistUrls);
-      if (ids.length) {
-        if (!apiKey) {
-          playlistWarnings.push('Clé API YouTube requise pour charger les playlists.');
-        } else {
-          try {
-            onProgress && onProgress('Chargement des playlists…');
-            const result = await fetchPublicPlaylists(ids, apiKey, onProgress, maxYear, minYear, playlistPcts, all);
-            songs = songs.concat(result.songs);
-            playlistWarnings.push(...result.warnings);
-          } catch (e) {
-            console.warn('Playlist fetch error:', e.message);
-          }
-        }
-      }
-    }
-
-    // Chansons likées / playlists privées via OAuth
-    if (apiKey) {
-      try {
-        if (useLiked && accessToken) {
-          onProgress && onProgress('Chargement des chansons likées…');
-          songs = songs.concat(await fetchLiked(apiKey, accessToken, onProgress));
-        }
-        if (usePlaylists && accessToken) {
-          onProgress && onProgress('Chargement des playlists privées…');
-          songs = songs.concat(await fetchPlaylists(apiKey, accessToken, onProgress));
-        }
-      } catch (e) {
-        console.warn('YouTube API error:', e.message);
-      }
-    }
-
-    const yearMin = minYear || 1950;
-    songs = dedupe(songs).filter(s => all || (s.year && s.year >= yearMin && s.year <= maxYear));
-
-    onProgress && onProgress(`${songs.length} chansons prêtes !`);
-    return { songs: shuffle(songs), warnings: playlistWarnings };
   }
 
   // ── Une liste complète, dans l'ordre (synchronisation de la bibliothèque) ──
@@ -661,5 +453,5 @@ const YouTube = (() => {
     } catch { return null; }
   }
 
-  return { loadSongs, fetchPlaylistSongs, resolveVideoId, lookupYearMB, queryMB, getCachedYearMB, fetchPlaylistName, startOAuth, getTokenFromHash };
+  return { fetchPlaylistSongs, fetchPlaylistName, queryMB, startOAuth, getTokenFromHash };
 })();
