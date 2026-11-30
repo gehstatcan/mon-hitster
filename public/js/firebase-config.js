@@ -1,9 +1,7 @@
 // ─────────────────────────────────────────────────────────────
 //  FIREBASE CONFIG
-//  1. Va sur https://console.firebase.google.com
-//  2. Crée un projet → Ajouter une app Web
-//  3. Copie les valeurs firebaseConfig ici
-//  4. Active Realtime Database (mode test pour commencer)
+//  Valeurs de l'app Web du projet Firebase « mon-hitster ».
+//  Le SDK est importé dans index.html (window._fbImports).
 // ─────────────────────────────────────────────────────────────
 
 const FIREBASE_CONFIG = {
@@ -17,37 +15,40 @@ const FIREBASE_CONFIG = {
 };
 
 let _db = null;
-let _fbReady = false;
+let _fbInit = null;
 
-function waitForFirebase(cb) {
-  if (_fbReady) { cb(); return; }
-  const check = setInterval(() => {
-    if (window._fbImports) {
+// Initialise Firebase et connecte le joueur anonymement, une seule fois.
+// Renvoie une promesse qui donne true si la connexion a réussi, false sinon.
+function initFirebase() {
+  if (_fbInit) return _fbInit;
+  _fbInit = new Promise(resolve => {
+    const check = setInterval(() => {
+      if (!window._fbImports) return;
       clearInterval(check);
-      
-      // AJOUT : on extrait getAuth et signInAnonymously
+
       const { initializeApp, getDatabase, getAuth, signInAnonymously } = window._fbImports;
-      
       const fbApp = initializeApp(FIREBASE_CONFIG);
       _db = getDatabase(fbApp);
-      
-      // AJOUT : Initialisation de l'Auth et connexion immédiate
-      const auth = getAuth(fbApp);
-      signInAnonymously(auth)
+
+      signInAnonymously(getAuth(fbApp))
         .then(() => {
-          console.log("✓ Firebase Auth : Connecté anonymement");
-          _fbReady = true;
-          cb();
+          console.log("✓ Firebase Auth : connecté anonymement");
+          resolve(true);
         })
-        .catch((err) => {
-          console.error("✗ Firebase Auth Error:", err);
-          // On lance quand même le callback pour ne pas bloquer l'app, 
-          // mais les règles Database risquent de rejeter les accès.
-          _fbReady = true; 
-          cb();
+        .catch(err => {
+          // On continue quand même pour ne pas bloquer l'app,
+          // mais les règles de la base risquent de refuser les accès.
+          console.error("✗ Firebase Auth :", err);
+          resolve(false);
         });
-    }
-  }, 50);
+    }, 50);
+  });
+  return _fbInit;
+}
+
+// Lance cb une fois Firebase prêt.
+function waitForFirebase(cb) {
+  initFirebase().then(() => cb());
 }
 
 function getDb() { return _db; }

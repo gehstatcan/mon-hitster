@@ -51,22 +51,10 @@ const App = (() => {
 
   // ── Init ───────────────────────────────────────────────────
   function init() {
-    
-// AJOUT : Connexion anonyme immédiate
-    waitForFirebase(async () => {
-      const { getAuth, signInAnonymously } = window._fbImports;
-      const auth = getAuth();
-      try {
-        await signInAnonymously(auth);
-        console.log("Connecté anonymement !");
-      } catch (e) {
-        console.error("Erreur d'auth anonyme:", e);
-        toast("Erreur de connexion au serveur", "error");
-      }
+    // Connexion anonyme à Firebase dès l'ouverture de l'app
+    initFirebase().then(ok => {
+      if (!ok) toast("Erreur de connexion au serveur", "error");
     });
-
-    state.myId = sessionStorage.getItem('hitster_id') || Game.makePlayerId();
-    sessionStorage.setItem('hitster_id', state.myId);
 
     state.myId = sessionStorage.getItem('hitster_id') || Game.makePlayerId();
     sessionStorage.setItem('hitster_id', state.myId);
