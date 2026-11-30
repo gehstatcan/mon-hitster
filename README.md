@@ -71,7 +71,7 @@ Développement local : `firebase serve`, puis ouvrir http://localhost:5000
    - année minimum des chansons.
 
 ### Rejoindre (mode multijoueur)
-L'hôte partage le **code** (ex. JAZZ) ou le lien de la partie.
+L'hôte partage le **code** (4 lettres, ex. KMTR) ou le lien de la partie.
 Les autres joueurs choisissent **Rejoindre avec un code**.
 L'hôte appuie sur **Lancer la partie** quand tout le monde est là.
 

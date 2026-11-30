@@ -21,6 +21,12 @@ const App = (() => {
   // ── Helpers ────────────────────────────────────────────────
   function $(id) { return document.getElementById(id); }
 
+  // Format d'une clé API Google : « AIza » + 35 caractères (39 au total)
+  function isValidApiKey(key) {
+    return /^AIza[0-9A-Za-z_-]{35}$/.test(key || '');
+  }
+  const API_KEY_ERROR = 'Clé API YouTube invalide : elle commence par « AIza » et fait 39 caractères';
+
   function go(screen) {
     document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
     $('screen-' + screen).classList.add('active');
@@ -54,6 +60,7 @@ const App = (() => {
     // Connexion anonyme à Firebase dès l'ouverture de l'app
     initFirebase().then(ok => {
       if (!ok) toast("Erreur de connexion au serveur", "error");
+      _renderHomeAdmin();   // bouton « Connexion admin » ou « 📚 Bibliothèque »
     });
 
     state.myId = sessionStorage.getItem('hitster_id') || Game.makePlayerId();
@@ -61,7 +68,8 @@ const App = (() => {
 
     // Pré-remplir la clé API depuis localStorage
     const savedKey = localStorage.getItem('hitster_apikey') || '';
-    if (savedKey) $('host-api-key').value = savedKey;
+    if (isValidApiKey(savedKey)) $('host-api-key').value = savedKey;
+    else if (savedKey) localStorage.removeItem('hitster_apikey');  // valeur mémorisée par erreur
 
     // Initialiser les lignes de playlists
     _renderPlaylistRows();
@@ -327,7 +335,7 @@ const App = (() => {
       const plId = _extractPlaylistId(urlInput.value);
       if (!plId) { nameEl.textContent = ''; return; }
       const apiKey = ($('host-api-key') || {}).value?.trim();
-      if (!apiKey) { nameEl.textContent = ''; return; }
+      if (!isValidApiKey(apiKey)) { nameEl.textContent = ''; return; }
       nameEl.textContent = '…';
       const title = await YouTube.fetchPlaylistName(plId, apiKey);
       nameEl.textContent = title || '';
@@ -375,6 +383,7 @@ const App = (() => {
     const name = $('host-name').value.trim();
     const apiKey = $('host-api-key').value.trim();
     const mode = document.querySelector('input[name="game-mode"]:checked')?.value || 'multi';
+    if (apiKey && !isValidApiKey(apiKey)) { toast(API_KEY_ERROR, 'error'); return; }
 
     if (mode === 'local') {
       const plData = _getPlaylistData();
@@ -400,7 +409,14 @@ const App = (() => {
     if (!name) { toast('Entre ton prénom', 'error'); return; }
 
     state.myId = state.myId || Game.makePlayerId();
-    const code = Game.makeCode();
+
+    // Connexion Firebase obligatoire : les règles de la base exigent l'identifiant de l'hôte
+    if (!(await initFirebase()) || !getUid()) {
+      toast('Connexion au serveur impossible, réessaie plus tard', 'error');
+      return;
+    }
+    const code = await _findFreeCode();
+    if (!code) { toast('Impossible de réserver un code de partie, réessaie', 'error'); return; }
     state.gameCode = code;
     state.winScore = parseInt($('win-val').textContent) || 10;
 
@@ -444,6 +460,7 @@ const App = (() => {
     // Create Firebase state
     const gs = Game.createGameState({
       hostId: state.myId,
+      hostUid: getUid(),
       hostName: name,
       winScore: state.winScore,
       songs,
@@ -457,12 +474,36 @@ const App = (() => {
       const { ref, set } = window._fbImports;
       const db = getDb();
       const gameRef = ref(db, 'games/' + code);
-      await set(gameRef, gs);
+      try {
+        await set(gameRef, gs);
+      } catch (e) {
+        // Refus des règles (ex. le code vient d'être pris par quelqu'un d'autre)
+        console.error('Création de partie refusée :', e);
+        toast('Création de la partie refusée, réessaie', 'error');
+        go('create');
+        return;
+      }
       state.gameRef = gameRef;
       subscribeToGame(code);
       $('start-btn').style.display = 'block';
       $('lobby-waiting').style.display = 'block';
     });
+  }
+
+  // Tire des codes au hasard jusqu'à en trouver un libre (null si échec)
+  async function _findFreeCode() {
+    const { ref, get } = window._fbImports;
+    for (let i = 0; i < 10; i++) {
+      const code = Game.makeCode();
+      try {
+        const snap = await get(ref(getDb(), 'games/' + code));
+        if (!snap.exists()) return code;
+      } catch (e) {
+        console.error('Vérification du code impossible :', e);
+        return null;
+      }
+    }
+    return null;
   }
 
   // ── Join game ──────────────────────────────────────────────
@@ -476,13 +517,37 @@ const App = (() => {
       const { ref, get, update } = window._fbImports;
       const db = getDb();
       const gameRef = ref(db, 'games/' + code);
-      const snap = await get(gameRef);
+      const uid = getUid();
+      if (!uid) { toast('Connexion au serveur impossible, réessaie plus tard', 'error'); return; }
+
+      let snap;
+      try {
+        snap = await get(gameRef);
+      } catch (e) {
+        console.error('Lecture de la partie refusée :', e);
+        toast('Partie introuvable', 'error');
+        return;
+      }
       if (!snap.exists()) { toast('Partie introuvable', 'error'); return; }
       const gs = snap.val();
-      if (gs.status !== 'lobby') { toast('Partie déjà commencée', 'error'); return; }
+      const alreadyIn = gs.players?.[state.myId]?.uid === uid;
 
-      const updated = Game.addPlayer(gs, state.myId, name);
-      await update(ref(db, 'games/' + code + '/players'), updated.players);
+      if (!alreadyIn) {
+        if (gs.status !== 'lobby') { toast('Partie déjà commencée', 'error'); return; }
+        // On n'écrit que son propre joueur et sa propre inscription :
+        // les règles interdisent à un nouveau venu de toucher au reste.
+        const updated = Game.addPlayer(gs, state.myId, name, uid);
+        try {
+          await update(gameRef, {
+            [`players/${state.myId}`]: updated.players[state.myId],
+            [`members/${uid}`]: true,
+          });
+        } catch (e) {
+          console.error('Inscription refusée :', e);
+          toast('Impossible de rejoindre cette partie', 'error');
+          return;
+        }
+      }
 
       state.gameCode = code;
       state.gameRef = gameRef;
@@ -1167,6 +1232,638 @@ const App = (() => {
     `).join('');
   }
 
+  // ── Bibliothèque : listes de lecture enregistrées (admin) ──
+  //
+  // Firebase :
+  //   playlists/<idListe> = { name, ytName, url, songCount, addedAt, syncedAt }
+  //   songs/<idVidéo>     = fiche de banque (année, infos MusicBrainz…)
+  //                         + playlists: { <idListe>: true }, thumb, excluded
+  // Synchroniser une liste = relire YouTube, étiqueter ses chansons, retirer
+  // l'étiquette de celles qui n'y sont plus, puis chercher sur MusicBrainz
+  // l'année des chansons absentes de la banque (enregistrées une par une).
+  // Une correction manuelle l'emporte toujours et n'est jamais écrasée.
+
+  let _libRun = 0;              // incrémenté pour interrompre une synchro / recherche
+  let _libPlaylists = {};       // copie locale de /playlists
+  let _libSongs = {};           // copie locale de /songs
+  let _openPlaylistId = null;   // liste affichée dans l'écran des chansons
+  let _checkRows = [];          // lignes de l'écran des chansons
+  let _admin = { signedInWithGoogle: false, isAdmin: false, uid: null, name: '' };
+
+  const CHECK_LABELS = {
+    searching: 'Recherche…',
+    ok:        'OK (MusicBrainz)',
+    manual:    'Correction manuelle',
+    notfound:  'Introuvable sur MB',
+    retry:     'À reprendre (MB indisponible)',
+    excluded:  'Exclue des parties',
+  };
+
+  // ── Fiches de banque ──
+
+  // Garde les champs propres à la bibliothèque lors du remplacement d'une fiche
+  function _withExtras(entry, previous) {
+    if (previous?.playlists) entry.playlists = previous.playlists;
+    if (previous?.thumb) entry.thumb = previous.thumb;
+    if (previous?.excluded) entry.excluded = true;
+    return entry;
+  }
+
+  // Fiche à partir d'un résultat MusicBrainz. song = { title, artist, year (mise en ligne) }
+  function _entryFromMB(song, mb, previous) {
+    return _withExtras({
+      title: song.title || '',
+      artist: song.artist || '',
+      uploadYear: song.year || 0,
+      query: `${mb.query.artist} — ${mb.query.title}`,
+      mbYear: mb.year || 0,
+      mbMatch: mb.match ? `${mb.match.artist} — ${mb.match.title}` : '',
+      mbKind: mb.match?.kind || '',
+      mbRelease: mb.match?.release || '',
+      error: mb.error || '',
+      year: mb.year || 0,                 // 0 = année inconnue
+      source: 'mb',
+      status: mb.year ? 'ok' : (mb.error ? 'retry' : 'notfound'),
+      checkedAt: Date.now(),
+    }, previous);
+  }
+
+  // Fiche pour une correction manuelle (garde les infos MusicBrainz existantes)
+  function _manualEntry(song, previous, year) {
+    return _withExtras({
+      title: song.title || '',
+      artist: song.artist || '',
+      uploadYear: song.year || 0,
+      query: previous?.query || '',
+      mbYear: previous?.mbYear || 0,
+      mbMatch: previous?.mbMatch || '',
+      mbKind: previous?.mbKind || '',
+      mbRelease: previous?.mbRelease || '',
+      error: '',
+      year,
+      source: 'manual',
+      status: 'ok',
+      checkedAt: Date.now(),
+    }, previous);
+  }
+
+  // Une fiche de la banque vue comme une « chanson » (pour relancer une recherche)
+  function _songFromEntry(e) {
+    return { title: e.title, artist: e.artist, year: e.uploadYear };
+  }
+
+  async function _saveEntry(videoId, entry) {
+    const { ref, set } = window._fbImports;
+    await set(ref(getDb(), 'songs/' + videoId), entry);
+  }
+
+  // Écritures groupées à plusieurs endroits (chacune vérifiée par les règles)
+  async function _multiUpdate(updates) {
+    const { ref, update } = window._fbImports;
+    await update(ref(getDb()), updates);
+    // Reporter les mêmes changements dans les copies locales
+    for (const [path, val] of Object.entries(updates)) {
+      const parts = path.split('/');
+      let obj = parts[0] === 'songs' ? _libSongs : parts[0] === 'playlists' ? _libPlaylists : null;
+      if (!obj) continue;
+      for (let i = 1; i < parts.length - 1; i++) {
+        if (obj[parts[i]] === undefined) { if (val === null) { obj = null; break; } obj[parts[i]] = {}; }
+        obj = obj[parts[i]];
+      }
+      if (!obj) continue;
+      const last = parts[parts.length - 1];
+      if (val === null) delete obj[last]; else obj[last] = val;
+    }
+  }
+
+  // ── Connexion administrateur (accueil) ──
+
+  async function _renderHomeAdmin() {
+    _admin = await getAdminStatus();
+    const el = $('home-admin');
+    if (!el) return;
+    if (!_admin.signedInWithGoogle) {
+      el.innerHTML = `<button class="btn-link" onclick="App.adminSignIn()">🔑 Connexion admin</button>`;
+    } else if (!_admin.isAdmin) {
+      el.innerHTML = `<div class="home-admin-info">Connecté : ${esc(_admin.name)}, mais <b>pas administrateur</b>.<br>
+          Ton identifiant : <code class="songs-uid">${esc(_admin.uid)}</code></div>
+        <div class="home-admin-row">
+          <button class="btn-link" onclick="App.copyUid()">Copier l'identifiant</button>
+          <button class="btn-link" onclick="App.adminSignOut()">Déconnexion</button>
+        </div>`;
+    } else {
+      el.innerHTML = `<button class="btn-secondary" onclick="App.openLibrary()">📚 Bibliothèque</button>
+        <div class="home-admin-row">
+          <span>Admin : ${esc(_admin.name)}</span>
+          <button class="btn-link" onclick="App.adminSignOut()">Déconnexion</button>
+        </div>`;
+    }
+  }
+
+  async function adminSignIn() {
+    try {
+      await signInAdmin();
+    } catch (e) {
+      console.error('Connexion Google impossible :', e);
+      const hints = {
+        'auth/operation-not-allowed': 'la connexion Google n\'est pas activée dans la console Firebase',
+        'auth/popup-blocked': 'la fenêtre a été bloquée par le navigateur',
+        'auth/popup-closed-by-user': 'fenêtre fermée avant la fin',
+        'auth/unauthorized-domain': 'ce domaine n\'est pas autorisé dans Authentication → Paramètres',
+      };
+      toast('Connexion Google impossible : ' + (hints[e.code] || e.code || e.message), 'error');
+      return;
+    }
+    await _renderHomeAdmin();
+    if (_admin.isAdmin) toast('Connecté en administrateur');
+  }
+
+  async function adminSignOut() {
+    _libRun++;
+    await signOutAdmin();
+    await _renderHomeAdmin();
+    go('home');
+  }
+
+  async function copyUid() {
+    try {
+      await navigator.clipboard.writeText(_admin.uid || '');
+      toast('Identifiant copié');
+    } catch {
+      toast('Copie impossible : sélectionne le texte à la main', 'error');
+    }
+  }
+
+  // ── Écran Bibliothèque ──
+
+  async function openLibrary() {
+    if (!_admin.isAdmin) { toast('Réservé à l\'administrateur', 'error'); return; }
+    go('library');
+    const saved = localStorage.getItem('hitster_apikey') || '';
+    if (isValidApiKey(saved) && !$('lib-api-key').value) $('lib-api-key').value = saved;
+    await _reloadLibrary();
+  }
+
+  async function _reloadLibrary() {
+    _setLibLoading('Lecture de la bibliothèque…');
+    try {
+      const { ref, get } = window._fbImports;
+      const [pl, songs] = await Promise.all([get(ref(getDb(), 'playlists')), get(ref(getDb(), 'songs'))]);
+      _libPlaylists = pl.val() || {};
+      _libSongs = songs.val() || {};
+    } catch (e) {
+      console.error('Lecture de la bibliothèque impossible :', e);
+      toast('Lecture de la bibliothèque impossible', 'error');
+    }
+    _setLibLoading(null);
+    renderLibrary();
+  }
+
+  function _libApiKey() {
+    const key = $('lib-api-key').value.trim();
+    if (!isValidApiKey(key)) { toast(API_KEY_ERROR, 'error'); return null; }
+    localStorage.setItem('hitster_apikey', key);
+    return key;
+  }
+
+  function _setLibLoading(msg) {
+    $('lib-loading').style.display = msg ? 'flex' : 'none';
+    if (msg) $('lib-loading-msg').textContent = msg;
+  }
+
+  function _playlistStats(plId) {
+    const st = { total: 0, playable: 0, noYear: 0, excluded: 0 };
+    for (const e of Object.values(_libSongs)) {
+      if (!e.playlists?.[plId]) continue;
+      st.total++;
+      if (e.excluded) st.excluded++;
+      else if (e.year) st.playable++;
+      else st.noYear++;
+    }
+    return st;
+  }
+
+  // Chiffres d'une liste (mis à jour seuls pendant une synchro, sans redessiner la carte)
+  function _libStatsHtml(id) {
+    const p = _libPlaylists[id];
+    const st = _playlistStats(id);
+    const synced = p.syncedAt
+      ? new Date(p.syncedAt).toLocaleDateString('fr-CA', { day: 'numeric', month: 'short', year: 'numeric' })
+      : 'jamais';
+    const toProcess = Math.max(0, (p.songCount || 0) - st.total);
+    return `<div class="sc-line">${p.songCount || 0} chansons sur YouTube · <b>${st.playable} jouables</b>` +
+      `${st.noYear ? ` · ${st.noYear} sans année` : ''}${st.excluded ? ` · ${st.excluded} exclues` : ''}` +
+      `${toProcess ? ` · ${toProcess} à traiter` : ''}</div>
+      <div class="sc-line"><span class="k">Dernière synchro :</span> ${synced}</div>`;
+  }
+
+  function _updateLibraryStats(id) {
+    const el = $('lib-stats-' + id);
+    if (el && _libPlaylists[id]) el.innerHTML = _libStatsHtml(id);
+  }
+
+  function renderLibrary() {
+    const ids = Object.keys(_libPlaylists)
+      .sort((a, b) => (_libPlaylists[a].name || '').localeCompare(_libPlaylists[b].name || ''));
+    if (!ids.length) {
+      $('lib-list').innerHTML = `<p class="lib-hint">Aucune liste pour l'instant : colle le lien d'une liste ci-dessus.</p>`;
+      return;
+    }
+    $('lib-list').innerHTML = ids.map(id => {
+      const p = _libPlaylists[id];
+      return `
+        <div class="lib-card">
+          <div class="lib-name">${esc(p.name)}</div>
+          <div class="lib-rename" id="lib-rename-${id}" style="display:none;">
+            <input type="text" id="lib-rename-input-${id}" maxlength="100" value="${esc(p.name)}"
+              onkeydown="if(event.key==='Enter')App.saveLibraryRename('${id}');if(event.key==='Escape')App.cancelLibraryRename('${id}')" />
+            <button class="btn-secondary songs-small" onclick="App.saveLibraryRename('${id}')">OK</button>
+            <button class="btn-secondary songs-small" onclick="App.cancelLibraryRename('${id}')">Annuler</button>
+          </div>
+          ${p.ytName && p.ytName !== p.name ? `<div class="sc-line"><span class="k">Sur YouTube :</span> ${esc(p.ytName)}</div>` : ''}
+          <div id="lib-stats-${id}">${_libStatsHtml(id)}</div>
+          <div class="lib-actions">
+            <button class="btn-secondary songs-small" onclick="App.openPlaylistSongs('${id}')">Chansons</button>
+            <button class="btn-secondary songs-small" onclick="App.syncLibraryPlaylist('${id}')">Synchroniser</button>
+            <button class="btn-secondary songs-small" onclick="App.renameLibraryPlaylist('${id}')">Renommer</button>
+            <button class="btn-secondary songs-small" onclick="App.deleteLibraryPlaylist('${id}')">Supprimer</button>
+          </div>
+        </div>`;
+    }).join('');
+  }
+
+  async function addLibraryPlaylist() {
+    const apiKey = _libApiKey();
+    if (!apiKey) return;
+    const plId = _extractPlaylistId($('lib-add-url').value);
+    if (!plId || !/^[A-Za-z0-9_-]{10,64}$/.test(plId)) {
+      toast('Lien invalide : il doit contenir « list=… »', 'error');
+      return;
+    }
+    if (_libPlaylists[plId]) { toast('Cette liste est déjà dans la bibliothèque'); return; }
+
+    _setLibLoading('Lecture du nom de la liste…');
+    const ytName = await YouTube.fetchPlaylistName(plId, apiKey);
+    if (!ytName) {
+      _setLibLoading(null);
+      toast('Liste introuvable : vérifie le lien, la clé, et que la liste est publique ou non répertoriée', 'error');
+      return;
+    }
+    const entry = {
+      name: ytName.slice(0, 100), ytName: ytName.slice(0, 100),
+      url: `https://www.youtube.com/playlist?list=${plId}`,
+      songCount: 0, addedAt: Date.now(), syncedAt: 0,
+    };
+    try {
+      const { ref, set } = window._fbImports;
+      await set(ref(getDb(), 'playlists/' + plId), entry);
+    } catch (e) {
+      console.error('Ajout de liste refusé :', e);
+      _setLibLoading(null);
+      toast('Ajout refusé : es-tu bien administrateur ?', 'error');
+      return;
+    }
+    _libPlaylists[plId] = entry;
+    $('lib-add-url').value = '';
+    renderLibrary();
+    await syncLibraryPlaylist(plId);
+  }
+
+  async function syncLibraryPlaylist(plId) {
+    const apiKey = _libApiKey();
+    if (!apiKey) return;
+    const p = _libPlaylists[plId];
+    if (!p) return;
+    const run = ++_libRun;
+    const label = `« ${p.name} »`;
+
+    // 1. Relire la liste sur YouTube
+    _setLibLoading(`${label} : lecture de YouTube…`);
+    const { songs, warnings } = await YouTube.fetchPlaylistSongs(plId, apiKey,
+      msg => { if (run === _libRun) _setLibLoading(`${label} : ${msg}`); });
+    if (run !== _libRun) return;
+    warnings.forEach(w => toast(w, 'error'));
+    // Lecture incomplète (erreur YouTube) : on ne retire aucune étiquette par prudence
+    const complete = warnings.length === 0;
+    if (!songs.length && !complete) { _setLibLoading(null); return; }
+
+    // 2. Étiquettes et corrections locales pour les chansons déjà dans la banque
+    const updates = {};
+    const ytIds = new Set(songs.map(s => s.id));
+    let transferred = 0;
+    for (const s of songs) {
+      const e = _libSongs[s.id];
+      if (!e) continue;
+      if (!e.playlists?.[plId]) updates[`songs/${s.id}/playlists/${plId}`] = true;
+      if (s.thumb && !e.thumb) updates[`songs/${s.id}/thumb`] = s.thumb;
+      const local = getUserCorrectedYear(s.artist, s.title);
+      if (local && e.source !== 'manual') {
+        Object.assign(updates, {
+          [`songs/${s.id}/year`]: local, [`songs/${s.id}/source`]: 'manual',
+          [`songs/${s.id}/status`]: 'ok', [`songs/${s.id}/checkedAt`]: Date.now(),
+        });
+        transferred++;
+      }
+    }
+    if (complete) {
+      for (const [id, e] of Object.entries(_libSongs)) {
+        if (e.playlists?.[plId] && !ytIds.has(id)) updates[`songs/${id}/playlists/${plId}`] = null;
+      }
+    }
+    updates[`playlists/${plId}/songCount`] = songs.length;
+    updates[`playlists/${plId}/syncedAt`] = Date.now();
+    try {
+      await _multiUpdate(updates);
+    } catch (e) {
+      console.error('Synchronisation refusée :', e);
+      _setLibLoading(null);
+      toast('Synchronisation refusée : es-tu bien administrateur ?', 'error');
+      return;
+    }
+    if (transferred) toast(`${transferred} correction(s) de cet appareil transférée(s)`);
+    _updateLibraryStats(plId);
+
+    // 3. Nouvelles chansons : année (correction locale ou MusicBrainz), une par une
+    const newSongs = songs.filter(s => !_libSongs[s.id]);
+    for (let i = 0; i < newSongs.length; i++) {
+      if (run !== _libRun) return;
+      const s = newSongs[i];
+      _setLibLoading(`${label} : année ${i + 1} / ${newSongs.length}… (une recherche toutes les 2 s)`);
+      const local = getUserCorrectedYear(s.artist, s.title);
+      const entry = local ? _manualEntry(s, null, local) : _entryFromMB(s, await YouTube.queryMB(s.title, s.artist));
+      if (run !== _libRun) return;
+      entry.playlists = { [plId]: true };
+      if (s.thumb) entry.thumb = s.thumb;
+      try {
+        await _saveEntry(s.id, entry);
+      } catch (e) {
+        console.error('Enregistrement refusé :', e);
+        _setLibLoading(null);
+        toast('Enregistrement refusé : es-tu bien administrateur ?', 'error');
+        return;
+      }
+      _libSongs[s.id] = entry;
+      _updateLibraryStats(plId);
+    }
+    _setLibLoading(null);
+    toast(`${label} synchronisée${newSongs.length ? ` : ${newSongs.length} nouvelle(s) chanson(s)` : ''}`);
+  }
+
+  // Renommer : petit champ dans la carte (une fenêtre du navigateur mettrait la page en pause)
+  function renameLibraryPlaylist(plId) {
+    const form = $('lib-rename-' + plId);
+    if (!form) return;
+    form.style.display = 'flex';
+    const input = $('lib-rename-input-' + plId);
+    input.value = _libPlaylists[plId]?.name || '';
+    input.focus();
+    input.select();
+  }
+
+  function cancelLibraryRename(plId) {
+    const form = $('lib-rename-' + plId);
+    if (form) form.style.display = 'none';
+  }
+
+  async function saveLibraryRename(plId) {
+    const p = _libPlaylists[plId];
+    const name = ($('lib-rename-input-' + plId)?.value || '').trim().slice(0, 100);
+    if (!p) return;
+    if (!name) { toast('Le nom ne peut pas être vide', 'error'); return; }
+    if (name === p.name) { cancelLibraryRename(plId); return; }
+    try {
+      await _multiUpdate({ [`playlists/${plId}/name`]: name });
+      renderLibrary();
+      toast('Liste renommée');
+    } catch (e) {
+      console.error('Renommage refusé :', e);
+      toast('Renommage refusé', 'error');
+    }
+  }
+
+  async function deleteLibraryPlaylist(plId) {
+    const p = _libPlaylists[plId];
+    if (!p) return;
+    if (!confirm(`Retirer « ${p.name} » de la bibliothèque ?\nLes chansons et leurs années restent dans la banque.`)) return;
+    const updates = { [`playlists/${plId}`]: null };
+    for (const [id, e] of Object.entries(_libSongs)) {
+      if (e.playlists?.[plId]) updates[`songs/${id}/playlists/${plId}`] = null;
+    }
+    try {
+      await _multiUpdate(updates);
+      renderLibrary();
+      toast('Liste retirée');
+    } catch (e) {
+      console.error('Suppression refusée :', e);
+      toast('Suppression refusée', 'error');
+    }
+  }
+
+  // ── Écran des chansons d'une liste ──
+
+  function openPlaylistSongs(plId) {
+    _openPlaylistId = plId;
+    $('songs-title').textContent = _libPlaylists[plId]?.name || 'Chansons';
+    _checkRows = Object.entries(_libSongs)
+      .filter(([, e]) => e.playlists?.[plId])
+      .sort(([, a], [, b]) => (a.title || '').localeCompare(b.title || ''))
+      .map(([id, entry], i) => ({ n: i + 1, id, entry }));
+    go('songs');
+    renderSongChecks();
+  }
+
+  function closePlaylistSongs() {
+    _libRun++;
+    _setCheckLoading(null);
+    go('library');
+    renderLibrary();
+  }
+
+  function _rowStatus(row) {
+    if (row.searching) return 'searching';
+    if (row.entry.excluded) return 'excluded';
+    if (row.entry.source === 'manual') return 'manual';
+    return row.entry.status;  // ok | notfound | retry
+  }
+
+  // Lignes à relancer : 'retry' = bloquées par MusicBrainz (503, délai), 'notfound' = introuvables.
+  // Les corrections manuelles et les chansons exclues ne sont jamais relancées.
+  function _rowsToRetry(kind) {
+    return _checkRows.filter(r => r.entry.status === kind && r.entry.source !== 'manual' && !r.entry.excluded);
+  }
+
+  // Bouton « Reprendre les échecs »
+  function retryFailedSongs() { return _retrySongs('retry'); }
+
+  // Bouton « Relancer les introuvables » (utile après une amélioration du nettoyage des titres)
+  function retryNotFoundSongs() { return _retrySongs('notfound'); }
+
+  async function _retrySongs(kind) {
+    if (!_admin.isAdmin) return;
+    const run = ++_libRun;
+    const todo = _rowsToRetry(kind);
+    for (let i = 0; i < todo.length; i++) {
+      if (run !== _libRun) return;
+      const row = todo[i];
+      _setCheckLoading(`MusicBrainz : ${i + 1} / ${todo.length}… (une recherche toutes les 2 s)`);
+      row.searching = true;
+      _updateCheckRow(row);
+      const mb = await YouTube.queryMB(row.entry.title, row.entry.artist);
+      row.searching = false;
+      if (run !== _libRun) { _updateCheckRow(row); return; }
+      const entry = _entryFromMB(_songFromEntry(row.entry), mb, row.entry);
+      try {
+        await _saveEntry(row.id, entry);
+        row.entry = _libSongs[row.id] = entry;
+      } catch (e) {
+        console.error('Enregistrement refusé :', e);
+        toast('Enregistrement refusé : es-tu bien administrateur ?', 'error');
+        _updateCheckRow(row);
+        break;
+      }
+      _updateCheckRow(row);
+    }
+    _setCheckLoading(null);
+  }
+
+  async function saveManualYear(n) {
+    if (!_admin.isAdmin) return;
+    const row = _checkRows.find(r => r.n === n);
+    const year = parseInt($('sc-year-' + n)?.value);
+    const maxY = new Date().getFullYear();
+    if (!row || !year || year < 1900 || year > maxY) { toast(`Année entre 1900 et ${maxY}`, 'error'); return; }
+    try {
+      const entry = _manualEntry(_songFromEntry(row.entry), row.entry, year);
+      await _saveEntry(row.id, entry);
+      row.entry = _libSongs[row.id] = entry;
+      _updateCheckRow(row);
+      toast('Année enregistrée dans la banque');
+    } catch (e) {
+      console.error('Correction refusée :', e);
+      toast('Correction refusée : es-tu bien administrateur ?', 'error');
+    }
+  }
+
+  async function toggleExclude(n) {
+    if (!_admin.isAdmin) return;
+    const row = _checkRows.find(r => r.n === n);
+    if (!row) return;
+    try {
+      await _multiUpdate({ [`songs/${row.id}/excluded`]: row.entry.excluded ? null : true });
+      row.entry = _libSongs[row.id];
+      _updateCheckRow(row);
+    } catch (e) {
+      console.error('Exclusion refusée :', e);
+      toast('Modification refusée', 'error');
+    }
+  }
+
+  function _setCheckLoading(msg) {
+    $('songs-loading').style.display = msg ? 'flex' : 'none';
+    if (msg) $('songs-loading-msg').textContent = msg;
+  }
+
+  function _renderCheckRow(row) {
+    const e = row.entry;
+    const status = _rowStatus(row);
+    const ytUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(row.id)}`;
+    const line = (k, v) => `<div class="sc-line"><span class="k">${k}</span> ${v}</div>`;
+
+    let details = '';
+    if (e.query) details += line('Cherché sur MB :', esc(e.query));
+    if (e.source === 'mb' && e.status !== 'retry') {
+      details += line('Trouvé sur MB :', e.mbMatch ? esc(e.mbMatch) : 'rien');
+      if (e.mbKind) details += line('Sortie retenue :', `${esc(e.mbKind)}${e.mbRelease ? ' « ' + esc(e.mbRelease) + ' »' : ''} (${e.mbYear})`);
+    }
+    if (e.status === 'retry' && e.error) details += line('Erreur :', esc(e.error));
+    if (e.source === 'manual' && e.mbYear) details += line('MusicBrainz disait :', e.mbYear);
+
+    const actions = _admin.isAdmin && status !== 'searching'
+      ? `<div class="sc-correct">
+           <input type="number" id="sc-year-${row.n}" min="1900" max="${new Date().getFullYear()}" placeholder="Année" value="${e.source === 'manual' ? e.year : ''}" />
+           <button class="btn-secondary songs-small" onclick="App.saveManualYear(${row.n})">Corriger</button>
+           <button class="btn-secondary songs-small" onclick="App.toggleExclude(${row.n})">${e.excluded ? '↩ Réintégrer' : '🚫 Exclure'}</button>
+         </div>`
+      : '';
+
+    return `
+      <div class="song-check st-${status}" id="scrow-${row.n}">
+        <div class="sc-head">
+          <span class="sc-num">${row.n}</span>
+          <a class="sc-yt-title" href="${ytUrl}" target="_blank" rel="noopener">${esc(e.title)}</a>
+        </div>
+        ${line('Chaîne :', esc(e.artist) || '—')}
+        ${details}
+        <div class="sc-years">
+          <span>Mise en ligne : ${e.uploadYear || '—'}</span>
+          <span class="sc-final">Année banque : ${e.year || '—'}</span>
+          <span class="sc-badge">${CHECK_LABELS[status] || status}</span>
+        </div>
+        ${actions}
+      </div>`;
+  }
+
+  function _isIssue(row) {
+    const st = _rowStatus(row);
+    return st !== 'ok' && st !== 'manual';
+  }
+
+  // Met à jour une seule ligne (évite d'effacer une saisie en cours ailleurs)
+  function _updateCheckRow(row) {
+    const el = $('scrow-' + row.n);
+    const hide = $('songs-only-issues').checked && !_isIssue(row);
+    if (el) {
+      if (hide) el.remove();
+      else el.outerHTML = _renderCheckRow(row);
+    }
+    _renderCheckSummary();
+  }
+
+  function renderSongChecks() {
+    const rows = $('songs-only-issues').checked ? _checkRows.filter(_isIssue) : _checkRows;
+    $('songs-list').innerHTML = rows.length
+      ? rows.map(_renderCheckRow).join('')
+      : `<p class="lib-hint">Aucune chanson à afficher.</p>`;
+    _renderCheckSummary();
+  }
+
+  function _renderCheckSummary() {
+    const count = st => _checkRows.filter(r => _rowStatus(r) === st).length;
+    const retry = _rowsToRetry('retry').length;
+    const notFound = _rowsToRetry('notfound').length;
+    $('songs-summary').innerHTML =
+      `<b>${_checkRows.length}</b> chansons dans la banque pour cette liste<br>` +
+      `✅ ${count('ok')} OK · 🟣 ${count('manual')} corrections · 🟠 ${count('notfound')} introuvables · ` +
+      `🔴 ${count('retry')} à reprendre · 🚫 ${count('excluded')} exclues`;
+    $('songs-admin').innerHTML = _admin.isAdmin
+      ? `<button class="btn-secondary songs-small" onclick="App.retryFailedSongs()"${retry ? '' : ' disabled'}>Reprendre les échecs (${retry})</button>
+         <button class="btn-secondary songs-small" onclick="App.retryNotFoundSongs()"${notFound ? '' : ' disabled'}>Relancer les introuvables (${notFound})</button>`
+      : '';
+  }
+
+  // Copie la liste en texte tabulé (à coller dans un tableur ou dans le chat)
+  async function copySongChecks() {
+    if (!_checkRows.length) { toast('Rien à copier', 'error'); return; }
+    const header = ['#', 'Titre YouTube', 'Chaîne', 'Mise en ligne', 'MB cherché', 'MB trouvé',
+      'Sortie retenue', 'Année MB', 'Année banque', 'Statut', 'Lien'];
+    const clean = v => String(v ?? '').replace(/[\t\n]/g, ' ');
+    const lines = _checkRows.map(r => {
+      const e = r.entry;
+      return [
+        r.n, e.title, e.artist, e.uploadYear, e.query, e.mbMatch,
+        e.mbKind ? `${e.mbKind}${e.mbRelease ? ' « ' + e.mbRelease + ' »' : ''}` : '',
+        e.mbYear || '', e.year || '', CHECK_LABELS[_rowStatus(r)] || '',
+        `https://www.youtube.com/watch?v=${r.id}`,
+      ].map(clean).join('\t');
+    });
+    try {
+      await navigator.clipboard.writeText([header.join('\t'), ...lines].join('\n'));
+      toast('Liste copiée !');
+    } catch {
+      toast('Copie impossible dans ce navigateur', 'error');
+    }
+  }
+
   // ── Utils ──────────────────────────────────────────────────
   function esc(str) {
     return String(str || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
@@ -1183,5 +1880,10 @@ const App = (() => {
     drawCard, _place, cancelCard,
     toggleYearCorrection, applyYearCorrection, resultNext,
     toggleInfo, toggleVideo,
+    adminSignIn, adminSignOut, copyUid,
+    openLibrary, addLibraryPlaylist, syncLibraryPlaylist, renameLibraryPlaylist, deleteLibraryPlaylist,
+    saveLibraryRename, cancelLibraryRename,
+    openPlaylistSongs, closePlaylistSongs, renderSongChecks, copySongChecks,
+    retryFailedSongs, retryNotFoundSongs, saveManualYear, toggleExclude,
   };
 })();

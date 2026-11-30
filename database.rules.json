@@ -1,8 +1,78 @@
 {
   "rules": {
-    "games": {
+    "admins": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": false
+      }
+    },
+
+    "songs": {
       ".read": "auth != null",
-      ".write": "auth != null"
+      "$videoId": {
+        ".write": "auth != null && root.child('admins').child(auth.uid).val() === true",
+        ".validate": "$videoId.matches(/^[A-Za-z0-9_-]{6,20}$/) && newData.hasChildren(['title', 'year', 'source', 'status', 'checkedAt'])",
+        "title":   { ".validate": "newData.isString() && newData.val().length <= 300" },
+        "year":    { ".validate": "newData.isNumber() && (newData.val() === 0 || (newData.val() >= 1900 && newData.val() <= 2100))" },
+        "source":  { ".validate": "newData.val() === 'mb' || newData.val() === 'manual'" },
+        "status":  { ".validate": "newData.val() === 'ok' || newData.val() === 'notfound' || newData.val() === 'retry'" },
+        "checkedAt": { ".validate": "newData.isNumber()" },
+        "thumb":   { ".validate": "newData.isString() && newData.val().length <= 500" },
+        "excluded": { ".validate": "newData.isBoolean()" },
+        "playlists": {
+          "$playlistId": { ".validate": "newData.val() === true" }
+        }
+      }
+    },
+
+    "playlists": {
+      ".read": "auth != null",
+      "$playlistId": {
+        ".write": "auth != null && root.child('admins').child(auth.uid).val() === true",
+        ".validate": "$playlistId.matches(/^[A-Za-z0-9_-]{10,64}$/) && newData.hasChildren(['name', 'addedAt'])",
+        "name":      { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 100" },
+        "songCount": { ".validate": "newData.isNumber() && newData.val() >= 0" },
+        "addedAt":   { ".validate": "newData.isNumber()" },
+        "syncedAt":  { ".validate": "newData.isNumber()" }
+      }
+    },
+
+    "games": {
+      "$code": {
+        ".read": "auth != null",
+        ".write": "auth != null && ((!data.exists() && newData.child('hostUid').val() === auth.uid && newData.child('members').child(auth.uid).val() === true) || (data.child('members').child(auth.uid).val() === true && (newData.exists() || data.child('hostUid').val() === auth.uid)))",
+        ".validate": "$code.matches(/^[A-Z0-9]{4,6}$/) && newData.hasChildren(['hostUid', 'members', 'players', 'status'])",
+
+        "hostUid": {
+          ".validate": "newData.isString() && (!data.exists() || newData.val() === data.val())"
+        },
+        "status": {
+          ".validate": "newData.val() === 'lobby' || newData.val() === 'playing' || newData.val() === 'finished'"
+        },
+        "apiKey": {
+          ".validate": "newData.isString() && newData.val().length <= 100"
+        },
+        "songs": {
+          "$i": { ".validate": "$i.matches(/^[0-9]{1,2}$/)" }
+        },
+
+        "members": {
+          "$uid": {
+            ".write": "auth != null && auth.uid === $uid && !data.exists() && root.child('games').child($code).child('status').val() === 'lobby'",
+            ".validate": "newData.val() === true"
+          }
+        },
+
+        "players": {
+          "$pid": {
+            ".write": "auth != null && !data.exists() && newData.child('uid').val() === auth.uid && root.child('games').child($code).child('status').val() === 'lobby'",
+            ".validate": "newData.hasChildren(['id', 'name', 'score'])",
+            "id": { ".validate": "newData.val() === $pid" },
+            "name": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 20" },
+            "score": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 200" }
+          }
+        }
+      }
     }
   }
 }

@@ -6,7 +6,8 @@
   <title>Hitster — Ta Bibliothèque</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/style.css" />
+  <!-- VERSION : augmenter ?v= à chaque déploiement pour forcer le rechargement des fichiers -->
+  <link rel="stylesheet" href="css/style.css?v=2026113003" />
 </head>
 <body>
   <div id="app">
@@ -21,7 +22,32 @@
       <div class="home-actions">
         <button class="btn-primary" onclick="App.showCreate()">Créer une partie</button>
         <button class="btn-secondary" onclick="App.showJoin()">Rejoindre avec un code</button>
+        <!-- Rempli par App._renderHomeAdmin() : connexion admin / bouton Bibliothèque -->
+        <div id="home-admin" class="home-admin"></div>
       </div>
+    </div>
+
+    <!-- ═══ BIBLIOTHÈQUE (admin) : listes de lecture enregistrées ═══ -->
+    <div id="screen-library" class="screen">
+      <div class="screen-header">
+        <button class="back-btn" onclick="App.go('home')">←</button>
+        <span>📚 Bibliothèque</span>
+      </div>
+      <div class="form-section">
+        <label class="field-label">Clé API YouTube Data v3</label>
+        <input type="password" id="lib-api-key" placeholder="AIzaSy..." autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore data-form-type="other" style="font-family:'DM Mono',monospace;font-size:13px;" />
+        <label class="field-label" style="margin-top:16px;">Ajouter une liste de lecture</label>
+        <div class="lib-add">
+          <input type="text" id="lib-add-url" placeholder="https://music.youtube.com/playlist?list=PL…" />
+          <button class="btn-secondary songs-small" onclick="App.addLibraryPlaylist()">Ajouter</button>
+        </div>
+        <p class="lib-hint">Liste publique ou non répertoriée. Elle est synchronisée tout de suite : chansons, puis années (une recherche toutes les 2 s).</p>
+      </div>
+      <div id="lib-loading" class="loading-block" style="display:none;">
+        <div class="spinner"></div>
+        <span id="lib-loading-msg">Chargement…</span>
+      </div>
+      <div id="lib-list" class="songs-list"></div>
     </div>
 
     <!-- ═══ CREATE ═══ -->
@@ -49,7 +75,7 @@
       </div>
       <div class="form-section">
         <label class="field-label">Clé API YouTube Data v3</label>
-        <input type="password" id="host-api-key" placeholder="AIzaSy..." style="font-family:'DM Mono',monospace;font-size:13px;" />
+        <input type="password" id="host-api-key" placeholder="AIzaSy..." autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore data-form-type="other" style="font-family:'DM Mono',monospace;font-size:13px;" />
         <div class="field-hint">
           <a href="https://console.cloud.google.com" target="_blank">Obtenir une clé gratuite →</a>
           <span>10 000 requêtes/jour offertes</span>
@@ -98,6 +124,27 @@
         </div>
       </div>
       <button class="btn-primary" style="margin-top:1.5rem;" id="create-btn" onclick="App.createGame()">Créer et inviter ↗</button>
+    </div>
+
+    <!-- ═══ CHANSONS D'UNE LISTE (vérification des années, admin) ═══ -->
+    <div id="screen-songs" class="screen">
+      <div class="screen-header">
+        <button class="back-btn" onclick="App.closePlaylistSongs()">←</button>
+        <span id="songs-title">Chansons</span>
+      </div>
+      <div id="songs-loading" class="loading-block" style="display:none;">
+        <div class="spinner"></div>
+        <span id="songs-loading-msg">Chargement des chansons…</span>
+      </div>
+      <div class="songs-toolbar">
+        <div id="songs-admin" class="songs-admin"></div>
+        <div id="songs-summary" class="songs-summary"></div>
+        <div class="songs-actions">
+          <label class="songs-filter"><input type="checkbox" id="songs-only-issues" onchange="App.renderSongChecks()" /> Problèmes seulement</label>
+          <button class="btn-secondary songs-copy" onclick="App.copySongChecks()">Copier la liste</button>
+        </div>
+      </div>
+      <div id="songs-list" class="songs-list"></div>
     </div>
 
     <!-- ═══ LOCAL SETUP ═══ -->
@@ -150,7 +197,7 @@
       </div>
       <div class="form-section">
         <label class="field-label">Code de la partie</label>
-        <input type="text" id="join-code" placeholder="ex. KIWI" maxlength="6" style="font-family:'DM Mono',monospace;font-size:22px;letter-spacing:4px;text-transform:uppercase;" />
+        <input type="text" id="join-code" placeholder="ex. KMTR" maxlength="6" style="font-family:'DM Mono',monospace;font-size:22px;letter-spacing:4px;text-transform:uppercase;" />
       </div>
       <button class="btn-primary" style="margin-top:1.5rem;" onclick="App.joinGame()">Rejoindre ↗</button>
     </div>
@@ -254,12 +301,13 @@
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
     import { getDatabase, ref, set, get, update, onValue, push } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
-    import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
-    window._fbImports = { initializeApp, getDatabase, ref, set, get, update, onValue, push, getAuth, signInAnonymously };
+    import { getAuth, signInAnonymously, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signOut } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
+    window._fbImports = { initializeApp, getDatabase, ref, set, get, update, onValue, push,
+                          getAuth, signInAnonymously, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signOut };
   </script>
-  <script src="js/firebase-config.js"></script>
-  <script src="js/youtube.js"></script>
-  <script src="js/game.js"></script>
-  <script src="js/app.js"></script>
+  <script src="js/firebase-config.js?v=2026113003"></script>
+  <script src="js/youtube.js?v=2026113003"></script>
+  <script src="js/game.js?v=2026113003"></script>
+  <script src="js/app.js?v=2026113003"></script>
 </body>
 </html>

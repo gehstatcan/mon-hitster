@@ -4,17 +4,10 @@
 
 const YouTube = (() => {
 
-
-  // ── Extraction d'année depuis le titre ────────────────────
-  // Ex: "Africa - Toto (1982)", "Take On Me [1985]", "Song • 2019"
-  function extractYearFromTitle(title, maxYear) {
-    const matches = [...title.matchAll(/\b(19[5-9]\d|20[0-2]\d)\b/g)];
-    for (const m of matches) {
-      const y = parseInt(m[1]);
-      if (y >= 1950 && y <= maxYear) return y;
-    }
-    return null;
-  }
+  // Note : on n'utilise volontairement PAS l'année écrite dans le titre
+  // (« [Remastered 2015] », « Live 1994 »…) : c'est trop souvent celle d'une
+  // réédition. L'année provisoire est celle de la mise en ligne, et l'année
+  // réelle vient de MusicBrainz.
 
   // ── Extraction d'IDs depuis des URLs de playlists ─────────
   function extractPlaylistIds(text) {
@@ -53,7 +46,9 @@ const YouTube = (() => {
 
   // ── Fetch playlists publiques (clé API seule, pas d'OAuth) ─
   // Retourne { songs, warnings }
-  async function fetchPublicPlaylists(playlistIds, apiKey, onProgress, maxYear, minYear, percentages) {
+  // all = true : toutes les chansons, sans filtre d'années ni sélection par pourcentage
+  // (utilisé par l'outil qui remplit la banque de chansons)
+  async function fetchPublicPlaylists(playlistIds, apiKey, onProgress, maxYear, minYear, percentages, all = false) {
     const rawByPlaylist = {};
     const warnings = [];
 
@@ -105,27 +100,23 @@ const YouTube = (() => {
 
     const allRaw = Object.values(rawByPlaylist).flat();
 
-    // Récupère les vraies dates d'upload pour les vidéos sans année dans le titre
-    const noTitleYear = allRaw.filter(s => extractYearFromTitle(s.title, maxYear) === null);
+    // Récupère les dates de mise en ligne (année provisoire, à confirmer par MusicBrainz)
     onProgress && onProgress(`Vérification des années…`);
-    const uploadYears = noTitleYear.length
-      ? await fetchVideoUploadYears(noTitleYear.map(s => s.id), apiKey)
+    const uploadYears = allRaw.length
+      ? await fetchVideoUploadYears(allRaw.map(s => s.id), apiKey)
       : {};
 
     const yearMin = minYear || 1950;
 
     // Construit les chansons avec années, groupées par playlist, filtrées par année
     const songsByPlaylist = Object.values(rawByPlaylist).map(raw =>
-      raw.map(s => {
-        const titleYear = extractYearFromTitle(s.title, maxYear);
-        const uploadYear = uploadYears[s.id] ?? null;
-        return { ...s, year: titleYear ?? uploadYear, yearSource: titleYear !== null ? 'title' : 'upload' };
-      }).filter(s => s.year && s.year >= yearMin && s.year <= maxYear)
+      raw.map(s => ({ ...s, year: uploadYears[s.id] ?? null, yearSource: 'upload' }))
+      .filter(s => all || (s.year && s.year >= yearMin && s.year <= maxYear))
     ).filter(pl => pl.length > 0);
 
     // Sélection proportionnelle selon les pourcentages
     let songs;
-    if (songsByPlaylist.length <= 1) {
+    if (all || songsByPlaylist.length <= 1) {
       songs = songsByPlaylist.flat();
     } else {
       // Normalise les pourcentages (gère total ≠ 100% et percentages manquants)
@@ -148,7 +139,7 @@ const YouTube = (() => {
 
   // ── Cache localStorage pour les IDs trouvés via recherche ──
   const CACHE_KEY = 'hitster_vid_cache_v1';
-  const MB_CACHE_KEY = 'hitster_mb_cache_v2'; // v2 : utilise first-release-date
+  const MB_CACHE_KEY = 'hitster_mb_cache_v3'; // v3 : single d'abord, puis enregistrement filtré
 
   function getCache() {
     try { return JSON.parse(localStorage.getItem(CACHE_KEY) || '{}'); }
@@ -171,65 +162,290 @@ const YouTube = (() => {
   }
 
   // ── MusicBrainz : année de sortie réelle ──────────────────
-  async function lookupYearMB(title, artist) {
-    const cacheKey = `${artist}|||${title}`;
-    const cache = getMbCache();
-    if (cache[cacheKey]) return cache[cacheKey];
+  //
+  // Stratégie (testée sur Take On Me, Africa, Gens du pays…) :
+  //   1. Chercher un SINGLE (release-group) : réponse légère, bonne date
+  //      pour les succès.
+  //   2. Sinon, chercher l'ENREGISTREMENT (recording) et garder la plus
+  //      ancienne sortie qui n'est ni une compilation, ni un live, ni un remix…
+  // Les bandes originales de film sont volontairement gardées.
 
-    try {
-      // Nettoie les parenthèses/crochets et normalise les apostrophes typographiques
-      const artistClean = cleanArtist(artist).replace(/[\u2018\u2019\u201A\u201B\u02BC']/g, "'");
-      const artistEscaped = artistClean.replace(/[.*+?()^$|\\]/g, '\\$&');
-      let cleanTitle = title
-        .replace(/\s*[\(\[][^\)\]]*[\)\]]/g, '').trim()
-        .replace(/[\u2018\u2019\u201A\u201B\u02BC']/g, "'")
-        .replace(new RegExp(`^${artistEscaped}\\s*[-–—:]\\s*`, 'i'), '').trim();
-      // Extraction artiste/titre depuis le titre vidéo (channel tiers != artiste)
-      let queryArtist = artistClean;
-      const dashMatch = cleanTitle.match(/^(.+?)\s+[-\u2013\u2014_]+\s*(.+?)[-\u2013\u2014_]*\s*$/);
-      const quoteMatch = !dashMatch && cleanTitle.match(/^(.+?)\s+"([^"]+)"/);
-      if (dashMatch) {
-        queryArtist = dashMatch[1].replace(/[\u2018\u2019\u201A\u201B\u02BC']/g, "'").trim();
-        cleanTitle = dashMatch[2].replace(/[\u2018\u2019\u201A\u201B\u02BC']/g, "'").trim();
-      } else if (quoteMatch) {
-        queryArtist = quoteMatch[1].replace(/[\u2018\u2019\u201A\u201B\u02BC']/g, "'").trim();
-        cleanTitle = quoteMatch[2];
-      }
-      const safeTitle = cleanTitle.replace(/"/g, '');
-      const q = encodeURIComponent(`recording:"${safeTitle}" AND artist:"${queryArtist}"`);
-      console.log('[MB] query:', decodeURIComponent(q));
-      const url = `https://musicbrainz.org/ws/2/recording?query=${q}&fmt=json&limit=5`;
-      const r = await fetch(url, {
-        headers: { 'User-Agent': 'Hitster-YouTube/1.0 (opensource-game)' },
-      });
-      if (!r.ok) return null;
-      const data = await r.json();
+  const MB_API = 'https://musicbrainz.org/ws/2/';
+  const MB_MIN_GAP_MS = 2000;   // MusicBrainz accepte ~1 requête/s ; on reste prudent
+  const MB_TIMEOUT_MS = 15000;  // au-delà, la requête est abandonnée (chanson « à reprendre »)
 
-      // Trouve l'année de première sortie
-      const maxY = new Date().getFullYear();
-      function checkYear(y) {
-        if (y && y >= 1950 && y <= maxY) {
-          if (!earliest || y < earliest) earliest = y;
-        }
-      }
-      let earliest = null;
-      for (const rec of (data.recordings || [])) {
-        // first-release-date est pré-calculé par MusicBrainz et plus fiable que les releases
-        if (rec['first-release-date']) checkYear(parseInt(rec['first-release-date'].slice(0, 4)));
-        for (const rel of (rec.releases || [])) {
-          if (rel.date) checkYear(parseInt(rel.date.slice(0, 4)));
-        }
-      }
+  // Types secondaires de disques qui donnent de fausses dates
+  const MB_BAD_SECONDARY = ['compilation', 'live', 'remix', 'dj-mix', 'demo', 'mixtape/street', 'interview'];
 
-      console.log('[MB] année:', earliest ?? 'introuvable');
-      if (earliest) {
-        cache[cacheKey] = earliest;
-        saveMbCache(cache);
-      }
-      return earliest;
-    } catch {
-      return null;
+  // Mots qui signalent une autre version que l'originale
+  const VERSION_WORDS = /\b(live|en direct|en concert|remix|demo|démo|acoustic|acoustique|instrumental|karaok[eé]|unplugged|cover)\b/i;
+
+  // Mentions YouTube qui ne font pas partie du titre de la chanson
+  const TITLE_NOISE = [
+    /\b(official|officiel(le)?)\s*(music\s*)?(video|vidéo|audio|clip|lyric video|visuali[sz]er)\b/gi,
+    /\b(clip|vidéo|video|audio)\s+officiel(le)?\b/gi,
+    /\b(lyric video|lyrics?|paroles)\b/gi,
+    /\b(hd|hq|4k)\b/gi,
+    /\b(\d{4}\s*)?remaster(ed|isé|isée)?(\s*\d{4})?(\s*version)?\b/gi,
+    /\b(vid[ée]o\s*-?\s*clip|vid[ée]oclip)\b/gi,
+    /\b(avec\s+)?sous[-\s]titres?\b|\bsubtitles?\b/gi,
+    /\bofficiel(le)?\b/gi,
+  ];
+  const FEAT = /\s*\b(ft|feat|featuring)\b\.?\s+.*$/i;
+  const APOSTROPHES = /[\u2018\u2019\u201A\u201B\u02BC']/g;
+
+  // Retire les séparateurs restés seuls au début ou à la fin
+  function trimSeparators(s) {
+    return s.replace(/^[\s\-–—_|:;\/•·]+/, '').replace(/[\s\-–—_|:;\/•·]+$/, '').replace(/\s{2,}/g, ' ');
+  }
+
+  // Forme simplifiée pour comparer deux textes : minuscules, sans accents,
+  // sans parenthèses ni ponctuation. « (I Can't Get No) Satisfaction » → « satisfaction »
+  function norm(s) {
+    return String(s || '')
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[\(\[][^\)\]]*[\)\]]/g, ' ')
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+  }
+
+  // Déduit l'artiste et le titre à chercher à partir du titre de la vidéo
+  // et du nom de la chaîne.
+  //   « Toto - Africa (Official Video) » / TotoVEVO → Toto / Africa
+  //   « Gilles Vigneault -GENS DU PAYS- »           → Gilles Vigneault / GENS DU PAYS
+  // Renvoie aussi `artists` : l'artiste complet et l'artiste principal seul
+  // (« Daft Punk & Pharrell » → Daft Punk), pour la recherche.
+  function parseArtistTitle(title, artist) {
+    const channel = cleanArtist(artist)
+      .replace(/\s*(VEVO|Official|Officiel)$/i, '')
+      .replace(APOSTROPHES, "'").trim();
+
+    let t = String(title || '')
+      .replace(/\s*[\(\[][^\)\]]*[\)\]]/g, ' ')   // (Official Video), [HD], (feat. X)…
+      .replace(APOSTROPHES, "'")
+      // Autres séparateurs vus sur YouTube → « - » : émoji, « : », « ; », « | », « / » entourés d'espaces
+      .replace(/\p{Extended_Pictographic}/gu, ' - ')
+      .replace(/\s+[:;|\/•·]\s+/g, ' - ');
+    for (const re of TITLE_NOISE) t = t.replace(re, ' ');
+    t = trimSeparators(t);
+
+    // Retire le nom de la chaîne s'il est en tête : « Toto - Africa » avec la chaîne Toto
+    const channelEscaped = channel.replace(/[.*+?()^$|\\[\]{}]/g, '\\$&');
+    if (channel) t = t.replace(new RegExp(`^${channelEscaped}\\s*[-–—:]\\s*`, 'i'), '');
+
+    // « Artiste - Titre » ou « Artiste "Titre" » dans le titre de la vidéo
+    let qArtist = channel;
+    const dashMatch = t.match(/^(.+?)\s+[-–—_]+\s*(.+)$/);
+    const quoteMatch = !dashMatch && t.match(/^(.+?)\s+"([^"]+)"/);
+    if (dashMatch && channel && norm(dashMatch[2]) === norm(channel)) {
+      // Format inversé « Titre - Artiste » : « Africa - Toto » sur la chaîne Toto
+      qArtist = dashMatch[2];
+      t = dashMatch[1];
+    } else if (dashMatch) {
+      qArtist = dashMatch[1];
+      t = dashMatch[2];
+    } else if (quoteMatch) {
+      qArtist = quoteMatch[1];
+      t = quoteMatch[2];
     }
+
+    qArtist = trimSeparators(qArtist.replace(FEAT, ''));
+
+    // Artiste répété : « The Beatles - The Beatles - Hey Jude » → Hey Jude
+    const artistEscaped = qArtist.replace(/[.*+?()^$|\\[\]{}]/g, '\\$&');
+    const repeated = new RegExp(`^${artistEscaped}\\s*[-–—:]\\s*`, 'i');
+    while (qArtist && repeated.test(t)) t = t.replace(repeated, '');
+
+    // Deuxième « - » : « My Heart Will Go On - Titanic » → My Heart Will Go On
+    t = t.split(/\s+[-–—]\s+/)[0];
+
+    // Année collée en fin de titre : « L'aigle noir 1992 » (mais « 1999 » seul reste)
+    t = t.replace(/(\S)\s+(19[5-9]\d|20[0-4]\d)\s*$/, '$1');
+
+    // Artiste en fin de titre : « Les Etoiles Filantes des Cowboys Fringants »,
+    // « Africa by Toto » (l'article de l'artiste peut être contracté : des = de + les)
+    for (const a of [qArtist, channel]) {
+      const core = a.replace(/^(the|les|le|la)\s+|^l'/i, '');
+      if (!core) continue;
+      const coreEscaped = core.replace(/[.*+?()^$|\\[\]{}]/g, '\\$&');
+      t = t.replace(new RegExp(`\\s+(?:de|des|du|d'|by|par)\\s*(?:the\\s+|les\\s+|le\\s+|la\\s+|l')?${coreEscaped}\\s*$`, 'i'), '');
+    }
+
+    t = trimSeparators(t.replace(FEAT, '').replace(/"/g, ''));
+
+    const mainArtist = trimSeparators(qArtist.split(/\s+(?:&|and|et|x|\/)\s+|,\s*/i)[0]);
+    const artists = [...new Set([qArtist, mainArtist].filter(Boolean))];
+
+    // Variante inversée « Titre - Artiste », essayée seulement si rien n'est trouvé
+    const reversedByChannel = dashMatch && channel && norm(dashMatch[2]) === norm(channel);
+    const alt = dashMatch && !reversedByChannel && t && qArtist
+      ? { artist: t, title: qArtist, artists: [t] }
+      : null;
+    return { artist: qArtist, title: t, artists, alt };
+  }
+
+  // ── File d'attente : au plus une requête MusicBrainz toutes les 2 s ──
+  let _mbQueue = Promise.resolve();
+  let _mbLastCall = 0;
+
+  function mbFetch(path) {
+    const run = _mbQueue.then(async () => {
+      const wait = _mbLastCall + MB_MIN_GAP_MS - Date.now();
+      if (wait > 0) await new Promise(res => setTimeout(res, wait));
+      _mbLastCall = Date.now();
+      // Limite de 15 s : une requête sans réponse ne doit pas bloquer toute la file
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), MB_TIMEOUT_MS);
+      try {
+        return await fetch(MB_API + path, { headers: { Accept: 'application/json' }, signal: ctrl.signal });
+      } catch (e) {
+        throw new Error(e.name === 'AbortError' ? 'délai dépassé (15 s)' : (e.message || 'erreur réseau'));
+      } finally {
+        clearTimeout(timer);
+      }
+    });
+    _mbQueue = run.catch(() => {});
+    return run;
+  }
+
+  // Recherche MusicBrainz, avec 2 nouveaux essais si le serveur répond 503 (trop de requêtes)
+  async function mbSearch(entity, query, limit = 25) {
+    const path = `${entity}?query=${encodeURIComponent(query)}&fmt=json&limit=${limit}`;
+    console.log('[MB]', entity, query);
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const r = await mbFetch(path);
+      if (r.ok) return r.json();
+      if (r.status !== 503 || attempt === 3) throw new Error(`HTTP ${r.status}`);
+      await new Promise(res => setTimeout(res, 1500 * attempt));
+    }
+  }
+
+  // ── Filtres communs ──
+  function yearOf(date) {
+    const y = parseInt(String(date || '').slice(0, 4));
+    return y >= 1950 && y <= new Date().getFullYear() ? y : null;
+  }
+
+  function creditText(credits) {
+    return (credits || []).map(a => a.name + (a.joinphrase || '')).join('');
+  }
+
+  // Le titre MusicBrainz correspond-il au titre cherché ?
+  // Accepte aussi les singles doubles : « Take On Me / Love Is Reason »
+  function titleMatches(mbTitle, query) {
+    const q = norm(query.title);
+    return String(mbTitle || '').split(/\s+\/\s+/).some(part => norm(part) === q);
+  }
+
+  // L'artiste MusicBrainz correspond-il ? (écarte les reprises par d'autres artistes)
+  function artistMatches(credits, query) {
+    const names = [creditText(credits), ...(credits || []).map(a => a.name)].map(norm).filter(Boolean);
+    return query.artists.map(norm).filter(Boolean).some(q =>
+      names.some(n => n === q || n.includes(q) || q.includes(n)));
+  }
+
+  // Autre version (live, remix…) alors que la vidéo YouTube n'en parle pas ?
+  function isOtherVersion(text, ytTitle) {
+    return VERSION_WORDS.test(text || '') && !VERSION_WORDS.test(ytTitle || '');
+  }
+
+  function hasBadSecondary(types) {
+    return (types || []).some(t => MB_BAD_SECONDARY.includes(String(t).toLowerCase()));
+  }
+
+  // Lucene : un artiste complet OU l'artiste principal seul
+  function artistClause(query) {
+    const parts = query.artists.map(a => `artist:"${a.replace(/["\\]/g, '')}"`);
+    return parts.length > 1 ? `(${parts.join(' OR ')})` : parts[0];
+  }
+
+  // Étape 1 : le single le plus ancien
+  async function findSingle(query, ytTitle) {
+    const safeTitle = query.title.replace(/["\\]/g, '');
+    const data = await mbSearch('release-group',
+      `releasegroup:"${safeTitle}" AND ${artistClause(query)} AND primarytype:single`);
+    let best = null;
+    for (const g of (data['release-groups'] || [])) {
+      const year = yearOf(g['first-release-date']);
+      if (!year) continue;
+      if (!titleMatches(g.title, query) || !artistMatches(g['artist-credit'], query)) continue;
+      if (hasBadSecondary(g['secondary-types']) || isOtherVersion(g.title, ytTitle)) continue;
+      if (!best || year < best.year) {
+        best = { year, title: g.title, artist: creditText(g['artist-credit']), kind: 'single', release: g.title };
+      }
+    }
+    return best;
+  }
+
+  // Étape 2 : l'enregistrement, en gardant la plus ancienne « vraie » sortie
+  async function findRecording(query, ytTitle) {
+    const safeTitle = query.title.replace(/["\\]/g, '');
+    const data = await mbSearch('recording',
+      `recording:"${safeTitle}" AND ${artistClause(query)} AND NOT comment:live`);
+    let best = null;      // meilleure sortie qui passe tous les filtres
+    let fallback = null;  // à défaut : date de première sortie de l'enregistrement
+    for (const rec of (data.recordings || [])) {
+      if (!titleMatches(rec.title, query) || !artistMatches(rec['artist-credit'], query)) continue;
+      if (isOtherVersion(`${rec.title} ${rec.disambiguation || ''}`, ytTitle)) continue;
+      const base = { title: rec.title, artist: creditText(rec['artist-credit']) };
+
+      for (const rel of (rec.releases || [])) {
+        const year = yearOf(rel.date);
+        const rg = rel['release-group'] || {};
+        if (!year || String(rel.status || '').toLowerCase() === 'bootleg') continue;
+        if (hasBadSecondary(rg['secondary-types'])) continue;
+        if (!best || year < best.year) {
+          best = { ...base, year, kind: String(rg['primary-type'] || 'disque').toLowerCase(), release: rel.title };
+        }
+      }
+
+      const firstYear = yearOf(rec['first-release-date']);
+      if (firstYear && (!fallback || firstYear < fallback.year)) {
+        fallback = { ...base, year: firstYear, kind: 'date approximative', release: null, approx: true };
+      }
+    }
+    return best || fallback;
+  }
+
+  // Interroge MusicBrainz sans passer par le cache.
+  // Renvoie { year, query, match: {title, artist, year, kind, release, approx} | null, error }
+  async function queryMB(title, artist) {
+    const query = parseArtistTitle(title, artist);
+    const result = { year: null, query, match: null, error: null };
+    if (!query.title || !query.artist) { result.error = 'titre ou artiste vide'; return result; }
+    try {
+      result.match = await findSingle(query, title) || await findRecording(query, title);
+      // Rien trouvé : peut-être le format inversé « Titre - Artiste » (« Bobépine - Plume Latraverse »)
+      if (!result.match && query.alt) {
+        const alt = await findSingle(query.alt, title) || await findRecording(query.alt, title);
+        if (alt) { result.match = alt; result.query = query.alt; }
+      }
+      result.year = result.match?.year || null;
+      console.log('[MB] année:', result.year ?? 'introuvable', result.match);
+    } catch (e) {
+      result.error = e.message || 'erreur réseau';
+    }
+    return result;
+  }
+
+  // Année MusicBrainz déjà mémorisée sur cet appareil (ou null)
+  function getCachedYearMB(title, artist) {
+    return getMbCache()[`${artist}|||${title}`] || null;
+  }
+
+  // Version utilisée en jeu : cache d'abord, puis MusicBrainz
+  async function lookupYearMB(title, artist) {
+    const cached = getCachedYearMB(title, artist);
+    if (cached) return cached;
+
+    const { year } = await queryMB(title, artist);
+    if (year) {
+      const cache = getMbCache();
+      cache[`${artist}|||${title}`] = year;
+      saveMbCache(cache);
+    }
+    return year;
   }
 
   //   1. L'ID est déjà dans la chanson → retourne-le
@@ -308,7 +524,7 @@ const YouTube = (() => {
           title: sn.title,
           artist: cleanArtist(sn.channelTitle),
           thumb: sn.thumbnails?.medium?.url || sn.thumbnails?.default?.url,
-          year: parseYear(sn.publishedAt),
+          year: parseYear(sn.publishedAt), yearSource: 'upload',
         });
       }
       onProgress && onProgress(`Chansons likées : ${songs.length} chargées…`);
@@ -350,7 +566,7 @@ const YouTube = (() => {
               title: sn.title,
               artist: sn.videoOwnerChannelTitle || sn.channelTitle,
               thumb: sn.thumbnails?.medium?.url || sn.thumbnails?.default?.url,
-              year: parseYear(sn.publishedAt),
+              year: parseYear(sn.publishedAt), yearSource: 'upload',
             });
           }
         }
@@ -362,7 +578,7 @@ const YouTube = (() => {
   }
 
   // ── Main load function ─────────────────────────────────────
-  async function loadSongs({ apiKey, accessToken, useLiked, usePlaylists, playlistUrls, playlistPcts, minYear, onProgress }) {
+  async function loadSongs({ apiKey, accessToken, useLiked, usePlaylists, playlistUrls, playlistPcts, minYear, onProgress, all = false }) {
     let songs = [];
     const maxYear = new Date().getFullYear() - 3;
 
@@ -376,7 +592,7 @@ const YouTube = (() => {
         } else {
           try {
             onProgress && onProgress('Chargement des playlists…');
-            const result = await fetchPublicPlaylists(ids, apiKey, onProgress, maxYear, minYear, playlistPcts);
+            const result = await fetchPublicPlaylists(ids, apiKey, onProgress, maxYear, minYear, playlistPcts, all);
             songs = songs.concat(result.songs);
             playlistWarnings.push(...result.warnings);
           } catch (e) {
@@ -403,10 +619,21 @@ const YouTube = (() => {
     }
 
     const yearMin = minYear || 1950;
-    songs = dedupe(songs).filter(s => s.year && s.year >= yearMin && s.year <= maxYear);
+    songs = dedupe(songs).filter(s => all || (s.year && s.year >= yearMin && s.year <= maxYear));
 
     onProgress && onProgress(`${songs.length} chansons prêtes !`);
     return { songs: shuffle(songs), warnings: playlistWarnings };
+  }
+
+  // ── Une liste complète, dans l'ordre (synchronisation de la bibliothèque) ──
+  // Renvoie { songs: [{id, title, artist, thumb, year (mise en ligne)}], warnings }
+  async function fetchPlaylistSongs(playlistId, apiKey, onProgress) {
+    if (isRestrictedPlaylist(playlistId)) {
+      return { songs: [], warnings: ['Liste automatique YouTube Music (privée) : crée une liste manuelle publique ou non répertoriée.'] };
+    }
+    const maxYear = new Date().getFullYear();
+    const { songs, warnings } = await fetchPublicPlaylists([playlistId], apiKey, onProgress, maxYear, 0, null, true);
+    return { songs: dedupe(songs), warnings };
   }
 
   // ── OAuth ──────────────────────────────────────────────────
@@ -434,5 +661,5 @@ const YouTube = (() => {
     } catch { return null; }
   }
 
-  return { loadSongs, resolveVideoId, lookupYearMB, fetchPlaylistName, startOAuth, getTokenFromHash };
+  return { loadSongs, fetchPlaylistSongs, resolveVideoId, lookupYearMB, queryMB, getCachedYearMB, fetchPlaylistName, startOAuth, getTokenFromHash };
 })();

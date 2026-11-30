@@ -696,3 +696,96 @@ input::placeholder { color: var(--text-dim); }
   margin: 1rem 20px 2.5rem;
   width: calc(100% - 40px);
 }
+
+/* ── VÉRIFICATION DES CHANSONS (outil de test) ── */
+/* Accueil : connexion admin / Bibliothèque */
+.home-admin { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+.home-admin:empty { display: none; }
+.home-admin-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 13px; color: var(--text-muted); }
+.home-admin-info { font-size: 13px; color: var(--text-muted); line-height: 1.5; }
+.btn-link {
+  background: none; border: none; padding: 4px 0;
+  color: var(--text-muted); font-family: var(--font-display); font-size: 13px;
+  text-decoration: underline; cursor: pointer; align-self: center;
+}
+
+/* Bibliothèque */
+.lib-add { display: flex; gap: 8px; align-items: center; }
+.lib-add input { flex: 1; min-width: 0; }
+.lib-hint { font-size: 12px; color: var(--text-dim); margin: 8px 0 0; line-height: 1.5; }
+.lib-card {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius-sm); padding: 12px;
+  display: flex; flex-direction: column; gap: 4px; font-size: 13px;
+}
+.lib-name { font-weight: 700; font-size: 15px; color: var(--text); }
+.lib-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+
+.songs-toolbar {
+  padding: 12px 20px;
+  display: flex; flex-direction: column; gap: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.songs-summary { font-size: 13px; color: var(--text-muted); line-height: 1.5; }
+.songs-summary b { color: var(--text); }
+.songs-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.songs-filter { display: flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
+.songs-copy { width: auto; padding: 8px 14px; font-size: 13px; }
+
+.songs-list { padding: 12px 20px 2rem; display: flex; flex-direction: column; gap: 8px; }
+
+.song-check {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  font-size: 13px;
+  display: flex; flex-direction: column; gap: 3px;
+}
+.song-check.st-ok        { border-left-color: var(--success); }
+.song-check.st-manual    { border-left-color: var(--accent); }
+.song-check.st-notfound  { border-left-color: #d97706; }
+.song-check.st-retry     { border-left-color: var(--danger); }
+.song-check.st-searching { border-left-color: var(--accent); opacity: 0.8; }
+.song-check.st-excluded { border-left-color: var(--text-dim); opacity: 0.6; }
+
+.sc-head { display: flex; gap: 8px; align-items: baseline; }
+.sc-num { font-family: var(--font-mono); font-size: 11px; color: var(--text-dim); flex-shrink: 0; }
+.sc-yt-title { font-weight: 600; color: var(--text); text-decoration: none; word-break: break-word; }
+.sc-yt-title:hover { text-decoration: underline; }
+.sc-line { color: var(--text-muted); word-break: break-word; }
+.sc-line .k { color: var(--text-dim); }
+.sc-years { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 4px; font-family: var(--font-mono); font-size: 12px; }
+.sc-final { font-weight: 700; color: var(--text); }
+.sc-badge {
+  font-family: var(--font-display); font-size: 11px; font-weight: 700;
+  padding: 2px 8px; border-radius: 999px;
+  background: var(--surface2); color: var(--text-muted);
+}
+.st-ok       .sc-badge { background: var(--success-bg); color: var(--success); }
+.st-manual   .sc-badge, .st-searching .sc-badge { background: var(--accent-dim); color: var(--accent); }
+.st-notfound .sc-badge { background: rgba(217,119,6,0.1); color: #b45309; }
+.st-retry    .sc-badge { background: var(--danger-bg); color: var(--danger); }
+
+.songs-admin {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  font-size: 13px; color: var(--text-muted);
+  padding: 10px 12px; border-radius: var(--radius-sm);
+  background: var(--surface2);
+}
+.songs-admin span { flex: 1 1 100%; line-height: 1.5; }
+.songs-admin b { color: var(--text); }
+.songs-uid { font-family: var(--font-mono); font-size: 12px; word-break: break-all; user-select: all; color: var(--text); }
+.songs-small { width: auto; padding: 7px 12px; font-size: 12px; }
+.songs-small:disabled { opacity: 0.4; cursor: default; }
+
+.sc-correct { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; align-items: center; }
+.sc-correct input {
+  width: 90px; padding: 6px 8px;
+  font-family: var(--font-mono); font-size: 13px;
+  border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+  background: var(--surface); color: var(--text);
+}
+.lib-rename { display: flex; gap: 6px; align-items: center; margin: 4px 0; }
+.lib-rename input { flex: 1; min-width: 0; padding: 7px 10px; font-size: 14px; }

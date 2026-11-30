@@ -6,10 +6,13 @@ const Game = (() => {
 
   const PLAYER_COLORS = ['#e8ff47','#47ffe8','#ff4778','#ff8c47','#b847ff','#47b8ff'];
 
+  // Code de partie : 4 lettres au hasard (sans I ni O, trop proches de 1 et 0)
+  // → 24^4 = 331 776 codes possibles. app.js vérifie qu'il n'est pas déjà pris.
   function makeCode() {
-    const words = ['KIWI','ZEST','FUNK','JAZZ','BEAT','SOUL','RIFF','BASS','DROP','VIBE',
-                   'DRUM','ECHO','FADE','GLOW','HOOK','LICK','MESH','NOTE','OPUS','PING'];
-    return words[Math.floor(Math.random() * words.length)];
+    const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+    let code = '';
+    for (let i = 0; i < 4; i++) code += letters[Math.floor(Math.random() * letters.length)];
+    return code;
   }
 
   function makePlayerId() {
@@ -17,11 +20,15 @@ const Game = (() => {
   }
 
   // Build initial game state stored in Firebase
-  function createGameState({ hostId, hostName, winScore, songs, showInfo, showVideo, listenSec }) {
+  // hostUid : identifiant Firebase de l'hôte. Les règles de la base n'autorisent
+  // à modifier la partie que l'hôte et les membres (members/<uid> = true).
+  function createGameState({ hostId, hostUid, hostName, winScore, songs, showInfo, showVideo, listenSec }) {
     const maxYear = new Date().getFullYear() - 10;
     const anchorYear = 1979 + Math.floor(Math.random() * (maxYear - 1979 + 1));
     return {
       status: 'lobby',
+      hostUid: hostUid || '',
+      members: hostUid ? { [hostUid]: true } : {},
       phase: 'normal',        // normal | final_round | overtime
       winScore,
       anchorYear,
@@ -36,6 +43,7 @@ const Game = (() => {
       players: {
         [hostId]: {
           id: hostId,
+          uid: hostUid || '',
           name: hostName,
           color: PLAYER_COLORS[0],
           score: 0,
@@ -50,7 +58,7 @@ const Game = (() => {
     };
   }
 
-  function addPlayer(state, playerId, name) {
+  function addPlayer(state, playerId, name, uid) {
     const count = Object.keys(state.players).length;
     return {
       ...state,
@@ -58,6 +66,7 @@ const Game = (() => {
         ...state.players,
         [playerId]: {
           id: playerId,
+          uid: uid || '',
           name,
           color: PLAYER_COLORS[count % PLAYER_COLORS.length],
           score: 0,
