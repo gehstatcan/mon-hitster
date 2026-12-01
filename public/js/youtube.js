@@ -17,28 +17,52 @@ const YouTube = (() => {
   }
 
   // ── Récupère les dates d'upload réelles via videos.list (par lots de 50) ──
-  async function fetchVideoUploadYears(videoIds, apiKey) {
-    const years = {};
+  // Pourquoi une vidéo ne jouera pas dans le lecteur intégré ('' = jouable).
+  // Ne détecte pas les blocages « sur les autres sites » des maisons de disques ni le son retiré :
+  // ceux-là sont attrapés pendant la partie (App : onError du lecteur).
+  function unplayableReason(v, country) {
+    if (v.status?.privacyStatus === 'private') return 'vidéo privée';
+    if (v.status?.uploadStatus && !['processed', 'uploaded'].includes(v.status.uploadStatus)) return 'vidéo indisponible';
+    if (v.status?.embeddable === false) return 'intégration interdite';
+    const rr = v.contentDetails?.regionRestriction;
+    if (country && rr) {
+      if (rr.blocked?.includes(country)) return `bloquée (${country})`;
+      if (rr.allowed && !rr.allowed.includes(country)) return `bloquée (${country})`;
+    }
+    if (v.contentDetails?.contentRating?.ytRating === 'ytAgeRestricted') return 'réservée aux adultes';
+    return '';
+  }
+
+  // Détails des vidéos, par lots de 50 (1 unité de quota par lot, peu importe les infos demandées) :
+  //   { idVidéo: { year: année de mise en ligne, unplayable: raison ou '' } }
+  //   country : pays des joueurs (ex. 'CA') pour les restrictions régionales
+  async function fetchVideoDetails(videoIds, apiKey, country) {
+    const details = {};
+    let complete = true;
     for (let i = 0; i < videoIds.length; i += 50) {
       const batch = videoIds.slice(i, i + 50).join(',');
       try {
-        const url = `https://www.googleapis.com/youtube/v3/videos?part=snippet&id=${batch}&key=${apiKey}`;
+        const url = `https://www.googleapis.com/youtube/v3/videos?part=snippet,status,contentDetails&id=${batch}&key=${apiKey}`;
         const r = await fetch(url);
-        if (!r.ok) break;
+        if (!r.ok) { complete = false; break; }
         const data = await r.json();
         for (const v of (data.items || [])) {
-          years[v.id] = parseYear(v.snippet?.publishedAt);
+          details[v.id] = { year: parseYear(v.snippet?.publishedAt), unplayable: unplayableReason(v, country) };
         }
-      } catch { break; }
+      } catch { complete = false; break; }
     }
-    return years;
+    // Vidéo absente d'une réponse complète : supprimée ou devenue privée
+    if (complete) {
+      for (const id of videoIds) if (!details[id]) details[id] = { year: null, unplayable: 'privée ou supprimée' };
+    }
+    return details;
   }
 
   // ── Fetch playlists publiques (clé API seule, pas d'OAuth) ─
   // Retourne { songs, warnings }
   // all = true : toutes les chansons, sans filtre d'années ni sélection par pourcentage
   // (utilisé par l'outil qui remplit la banque de chansons)
-  async function fetchPublicPlaylists(playlistIds, apiKey, onProgress, maxYear, minYear, percentages, all = false) {
+  async function fetchPublicPlaylists(playlistIds, apiKey, onProgress, maxYear, minYear, percentages, all = false, country = 'CA') {
     const rawByPlaylist = {};
     const warnings = [];
 
@@ -90,17 +114,18 @@ const YouTube = (() => {
 
     const allRaw = Object.values(rawByPlaylist).flat();
 
-    // Récupère les dates de mise en ligne (année provisoire, à confirmer par MusicBrainz)
-    onProgress && onProgress(`Vérification des années…`);
-    const uploadYears = allRaw.length
-      ? await fetchVideoUploadYears(allRaw.map(s => s.id), apiKey)
+    // Dates de mise en ligne (année provisoire, à confirmer par MusicBrainz) et vidéos non jouables
+    onProgress && onProgress(`Vérification des vidéos…`);
+    const details = allRaw.length
+      ? await fetchVideoDetails(allRaw.map(s => s.id), apiKey, country)
       : {};
 
     const yearMin = minYear || 1950;
 
     // Construit les chansons avec années, groupées par playlist, filtrées par année
     const songsByPlaylist = Object.values(rawByPlaylist).map(raw =>
-      raw.map(s => ({ ...s, year: uploadYears[s.id] ?? null, yearSource: 'upload' }))
+      // unplayable : raison, '' (jouable) ou undefined (état inconnu : vérification YouTube incomplète)
+      raw.map(s => ({ ...s, year: details[s.id]?.year ?? null, yearSource: 'upload', unplayable: details[s.id]?.unplayable }))
       .filter(s => all || (s.year && s.year >= yearMin && s.year <= maxYear))
     ).filter(pl => pl.length > 0);
 
@@ -419,12 +444,13 @@ const YouTube = (() => {
 
   // ── Une liste complète, dans l'ordre (synchronisation de la bibliothèque) ──
   // Renvoie { songs: [{id, title, artist, thumb, year (mise en ligne)}], warnings }
-  async function fetchPlaylistSongs(playlistId, apiKey, onProgress) {
+  // country : pays des joueurs, pour repérer les vidéos bloquées dans ce pays
+  async function fetchPlaylistSongs(playlistId, apiKey, onProgress, country = 'CA') {
     if (isRestrictedPlaylist(playlistId)) {
       return { songs: [], warnings: ['Liste automatique YouTube Music (privée) : crée une liste manuelle publique ou non répertoriée.'] };
     }
     const maxYear = new Date().getFullYear();
-    const { songs, warnings } = await fetchPublicPlaylists([playlistId], apiKey, onProgress, maxYear, 0, null, true);
+    const { songs, warnings } = await fetchPublicPlaylists([playlistId], apiKey, onProgress, maxYear, 0, null, true, country);
     return { songs: dedupe(songs), warnings };
   }
 

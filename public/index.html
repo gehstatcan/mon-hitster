@@ -2,12 +2,17 @@
 <html lang="fr">
 <head>
   <meta charset="UTF-8" />
+  <meta name="theme-color" content="#0d0b1e" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Hitster — Ta Bibliothèque</title>
+  <!-- Application installable (écran d'accueil de la tablette) : s'ouvre en plein écran -->
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="/icons/icon-192.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
   <!-- VERSION : augmenter ?v= à chaque déploiement pour forcer le rechargement des fichiers -->
-  <link rel="stylesheet" href="css/style.css?v=2026113005" />
+  <link rel="stylesheet" href="css/style.css?v=2026113016" />
 </head>
 <body>
   <div id="app">
@@ -23,6 +28,7 @@
         <button class="btn-primary" onclick="App.showCreate()">Créer une partie</button>
         <button class="btn-secondary" onclick="App.showJoin()">Rejoindre avec un code</button>
         <!-- Rempli par App._renderHomeAdmin() : connexion admin / bouton Bibliothèque -->
+        <button class="btn-link fs-btn" onclick="App.toggleFullscreen()">⛶ Plein écran</button>
         <div id="home-admin" class="home-admin"></div>
       </div>
     </div>
@@ -36,6 +42,12 @@
       <div class="form-section">
         <label class="field-label">Clé API YouTube Data v3</label>
         <input type="password" id="lib-api-key" placeholder="AIzaSy..." autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore data-form-type="other" style="font-family:'DM Mono',monospace;font-size:13px;" />
+        <label class="field-label" style="margin-top:16px;" for="lib-country">Pays des joueurs</label>
+        <div class="lib-add">
+          <input type="text" id="lib-country" class="lib-country" maxlength="2" placeholder="CA" autocomplete="off" />
+          <button class="btn-secondary songs-small" onclick="App.saveLibraryCountry()">Enregistrer</button>
+        </div>
+        <p class="lib-hint">Code à 2 lettres (CA, FR, US…). Les vidéos bloquées dans ce pays sont marquées « non jouables » à la prochaine synchronisation et ne sortent pas en partie.</p>
         <label class="field-label" style="margin-top:16px;">Ajouter une liste de lecture</label>
         <div class="lib-add">
           <input type="text" id="lib-add-url" placeholder="https://music.youtube.com/playlist?list=PL…" />
@@ -60,67 +72,73 @@
         <button class="back-btn" onclick="App.go('home')">←</button>
         <span>Nouvelle partie</span>
       </div>
-      <div class="form-section">
-        <label class="field-label">Mode de jeu</label>
-        <div class="mode-toggle">
-          <label class="mode-opt">
-            <input type="radio" name="game-mode" value="multi" checked />
-            <span>Chacun son écran</span>
-          </label>
-          <label class="mode-opt">
-            <input type="radio" name="game-mode" value="local" />
-            <span>Même écran</span>
-          </label>
+      <!-- Deux colonnes sur grand écran ; sur téléphone, l'ordre est rétabli par le CSS (order) -->
+      <div class="create-main">
+        <div class="form-section cs-lists">
+          <label class="field-label">Listes de lecture</label>
+          <!-- Rempli par App._renderCreatePlaylists() à partir de la bibliothèque -->
+          <div id="create-playlists" class="create-playlists"><p class="lib-hint">Chargement des listes…</p></div>
+          <div class="field-hint">% facultatif · les listes sans % se partagent le reste · tous vides = au hasard</div>
+        </div>
+        <div class="form-section cs-years">
+          <label class="field-label">Années</label>
+          <div class="year-range">
+            <span>de</span>
+            <input type="number" id="opt-min-year" value="1900" min="1900" oninput="App.updateCreateCount()" />
+            <span>à</span>
+            <input type="number" id="opt-max-year" min="1900" oninput="App.updateCreateCount()" />
+          </div>
+          <div id="create-count" class="create-count"></div>
         </div>
       </div>
-      <div class="form-section">
-        <label class="field-label" id="host-name-label">Ton nom</label>
-        <input type="text" id="host-name" placeholder="ex. Marie" maxlength="20" />
-      </div>
-      <div class="form-section">
-        <label class="field-label">Listes de lecture</label>
-        <!-- Rempli par App._renderCreatePlaylists() à partir de la bibliothèque -->
-        <div id="create-playlists" class="create-playlists"><p class="lib-hint">Chargement des listes…</p></div>
-        <div class="field-hint">% facultatif · les listes sans % se partagent le reste · tous vides = au hasard</div>
-      </div>
-      <div class="form-section">
-        <label class="field-label">Années</label>
-        <div class="year-range">
-          <span>de</span>
-          <input type="number" id="opt-min-year" value="1900" min="1900" oninput="App.updateCreateCount()" />
-          <span>à</span>
-          <input type="number" id="opt-max-year" min="1900" oninput="App.updateCreateCount()" />
+      <div class="create-side">
+        <div class="form-section cs-name">
+          <label class="field-label" id="host-name-label" for="host-name">Ton nom</label>
+          <!-- Retenu sur l'appareil (App : PLAYER_NAME_KEY) ; contour violet tant qu'il est vide -->
+          <input type="text" id="host-name" placeholder="Entre ton nom" maxlength="20" autocomplete="nickname"
+            oninput="this.classList.remove('field-error')" />
         </div>
-        <div id="create-count" class="create-count"></div>
-      </div>
-      <div class="form-section">
-        <label class="field-label">Cartes pour gagner</label>
-        <div class="stepper">
-          <button onclick="App.stepWin(-1)">−</button>
-          <span id="win-val">10</span>
-          <button onclick="App.stepWin(1)">+</button>
+        <div class="form-section cs-mode">
+          <label class="field-label">Mode de jeu</label>
+          <div class="mode-toggle">
+            <label class="mode-opt">
+              <input type="radio" name="game-mode" value="multi" checked />
+              <span>Chacun son écran</span>
+            </label>
+            <label class="mode-opt">
+              <input type="radio" name="game-mode" value="local" />
+              <span>Même écran</span>
+            </label>
+          </div>
         </div>
-      </div>
-      <div class="form-section">
-        <label class="field-label">Options de jeu</label>
-        <div class="toggle-group">
-          <label class="toggle-item">
-            <input type="checkbox" id="opt-show-info" />
-            <span>Afficher titre / artiste</span>
-          </label>
-          <label class="toggle-item">
-            <input type="checkbox" id="opt-show-video" />
-            <span>Afficher la vidéo</span>
-          </label>
+        <div class="form-section cs-win">
+          <label class="field-label">Cartes pour gagner</label>
+          <div class="stepper">
+            <button onclick="App.stepWin(-1)">−</button>
+            <span id="win-val">10</span>
+            <button onclick="App.stepWin(1)">+</button>
+          </div>
         </div>
-        <div style="display:flex;align-items:center;gap:12px;margin-top:12px;">
-          <label class="field-label" style="margin:0;white-space:nowrap;">Durée de l'extrait</label>
-          <input type="number" id="opt-listen-sec" value="90" min="5" max="120"
-            style="width:70px;text-align:center;font-family:'DM Mono',monospace;font-size:14px;" />
-          <span style="font-size:13px;color:var(--text-muted);">secondes</span>
+        <div class="form-section cs-options">
+          <label class="field-label">Options de jeu</label>
+          <div class="toggle-group">
+            <label class="toggle-item">
+              <input type="checkbox" id="opt-show-info" />
+              <span>Afficher titre / artiste</span>
+            </label>
+            <label class="toggle-item">
+              <input type="checkbox" id="opt-show-video" />
+              <span>Afficher la vidéo</span>
+            </label>
+          </div>
+          <div class="inline-field">
+            <label class="field-label" for="opt-listen-sec">Durée de l'extrait</label>
+            <input type="number" id="opt-listen-sec" value="90" min="5" max="120" />
+            <span>secondes</span>
+          </div>
         </div>
+        <button class="btn-primary" id="create-btn" onclick="App.createGame()">Créer et inviter ↗</button>
       </div>
-      <button class="btn-primary" style="margin-top:1.5rem;" id="create-btn" onclick="App.createGame()">Créer et inviter ↗</button>
     </div>
 
     <!-- ═══ CHANSONS D'UNE LISTE (vérification des années, admin) ═══ -->
@@ -190,7 +208,7 @@
       </div>
       <div class="form-section">
         <label class="field-label">Ton nom</label>
-        <input type="text" id="join-name" placeholder="ex. Thomas" maxlength="20" />
+        <input type="text" id="join-name" placeholder="Entre ton nom" maxlength="20" autocomplete="nickname" oninput="this.classList.remove('field-error')" />
       </div>
       <div class="form-section">
         <label class="field-label">Code de la partie</label>
@@ -206,11 +224,19 @@
           <div class="gh-turn" id="gh-turn">Tour 1</div>
           <div class="gh-player" id="gh-player">—</div>
         </div>
+        <button class="fs-btn fs-btn-game" onclick="App.toggleFullscreen()" title="Plein écran">⛶</button>
         <div class="gh-right">
           <div id="gh-phase-badge" class="phase-badge" style="display:none;"></div>
           <div class="gh-scores" id="gh-scores"></div>
         </div>
       </div>
+
+      <!-- PLATEAU : joueur précédent (rempli par App._renderBoard) -->
+      <div id="board-prev" class="board" style="display:none;"></div>
+
+      <!-- « MÊME ÉCRAN » SUR GRAND ÉCRAN : joueurs AVANT le joueur en cours (App._renderLocalRows) ;
+           la zone d'action (phases) se trouve ainsi juste au-dessus du joueur en cours -->
+      <div id="local-rows-top" class="local-rows local-rows-top" style="display:none;"></div>
 
       <!-- WAITING FOR TURN -->
       <div id="phase-wait" class="phase">
@@ -220,20 +246,20 @@
         </div>
         <button class="btn-primary" id="local-ready-btn" style="display:none;margin:0 20px;width:calc(100% - 40px);" onclick="App.localReady()">Je suis prêt !</button>
         <div class="my-timeline-preview" id="wait-timeline-preview">
-          <div class="mtp-label">Ta timeline</div>
-          <div class="timeline-mini" id="timeline-mini-wait"></div>
+          <div class="mtp-label" id="wait-tl-label">Ta ligne du temps</div>
+          <div class="timeline-scroll" id="timeline-mini-wait"></div>
         </div>
       </div>
 
       <!-- DRAW PHASE -->
       <div id="phase-draw" class="phase" style="display:none;">
-        <div class="draw-prompt">C'est ton tour !</div>
+        <div class="draw-prompt" id="draw-prompt">C'est ton tour !</div>
         <button class="btn-draw" onclick="App.drawCard()">
           <span class="draw-icon">♪</span>
           Tirer une carte
         </button>
         <div class="my-timeline-preview">
-          <div class="mtp-label">Ta timeline (<span id="tl-count">0</span> carte<span id="tl-s"></span>)</div>
+          <div class="mtp-label">Ta ligne du temps (<span id="tl-count">0</span> carte<span id="tl-s"></span>)</div>
           <div class="timeline-scroll" id="timeline-display"></div>
         </div>
       </div>
@@ -279,6 +305,12 @@
         <div class="timeline-scroll" id="timeline-result"></div>
         <div class="result-next-hint" id="result-next-hint"></div>
       </div>
+
+      <!-- « MÊME ÉCRAN » SUR GRAND ÉCRAN : une rangée par joueur (rempli par App._renderLocalRows) -->
+      <div id="local-rows" class="local-rows" style="display:none;"></div>
+
+      <!-- PLATEAU : joueur suivant (rempli par App._renderBoard) -->
+      <div id="board-next" class="board" style="display:none;"></div>
     </div>
 
     <!-- ═══ WIN ═══ -->
@@ -302,9 +334,9 @@
     window._fbImports = { initializeApp, getDatabase, ref, set, get, update, onValue, push, serverTimestamp,
                           getAuth, signInAnonymously, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signOut };
   </script>
-  <script src="js/firebase-config.js?v=2026113005"></script>
-  <script src="js/youtube.js?v=2026113005"></script>
-  <script src="js/game.js?v=2026113005"></script>
-  <script src="js/app.js?v=2026113005"></script>
+  <script src="js/firebase-config.js?v=2026113016"></script>
+  <script src="js/youtube.js?v=2026113016"></script>
+  <script src="js/game.js?v=2026113016"></script>
+  <script src="js/app.js?v=2026113016"></script>
 </body>
 </html>

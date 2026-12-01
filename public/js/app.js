@@ -27,6 +27,31 @@ const App = (() => {
   }
   const API_KEY_ERROR = 'Clé API YouTube invalide : elle commence par « AIza » et fait 39 caractères';
 
+  // Nom du joueur retenu sur l'appareil (pré-rempli dans « Créer » et « Rejoindre »)
+  const PLAYER_NAME_KEY = 'hitster_player_name';
+  // Noms des joueurs de la dernière partie « Même écran » (pré-remplis la fois suivante)
+  const LOCAL_PLAYERS_KEY = 'hitster_local_players';
+
+  // « Même écran » sur grand écran : tous les joueurs en rangées fixes (voir _renderLocalRows)
+  function _isLocalWide() {
+    return state.localMode && window.matchMedia('(min-width: 1000px)').matches;
+  }
+
+  function _rememberName(name) {
+    if (name) localStorage.setItem(PLAYER_NAME_KEY, name);
+  }
+
+  // Champ de nom oublié : rouge, secousse, curseur dedans
+  function _flagMissingName(inputId) {
+    const input = $(inputId);
+    toast('Entre ton nom', 'error');
+    if (!input) return;
+    input.classList.remove('field-error');
+    void input.offsetWidth;            // relance l'animation si on clique plusieurs fois
+    input.classList.add('field-error');
+    input.focus();
+  }
+
   function go(screen) {
     document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
     $('screen-' + screen).classList.add('active');
@@ -47,7 +72,8 @@ const App = (() => {
     const t = document.createElement('div');
     t.style.cssText = `background:${type === 'error' ? 'var(--danger-bg)' : 'var(--surface2)'};
       color:${type === 'error' ? 'var(--danger)' : 'var(--text)'};
-      border:1px solid ${type === 'error' ? 'rgba(248,113,113,0.3)' : 'var(--border-strong)'};
+      border:1px solid ${type === 'error' ? 'var(--danger)' : 'var(--border-strong)'};
+      box-shadow:0 8px 24px rgba(0,0,0,0.4);
       border-radius:var(--radius-sm);padding:10px 18px;font-size:14px;font-weight:600;
       white-space:nowrap;max-width:90vw;overflow:hidden;text-overflow:ellipsis;`;
     t.textContent = msg;
@@ -57,6 +83,8 @@ const App = (() => {
 
   // ── Init ───────────────────────────────────────────────────
   function init() {
+    _loadYouTubeApi();   // lecteur YouTube piloté (détection des vidéos non disponibles)
+
     // Connexion anonyme à Firebase dès l'ouverture de l'app
     initFirebase().then(ok => {
       if (!ok) toast("Erreur de connexion au serveur", "error");
@@ -65,6 +93,13 @@ const App = (() => {
 
     state.myId = sessionStorage.getItem('hitster_id') || Game.makePlayerId();
     sessionStorage.setItem('hitster_id', state.myId);
+
+    // Nom retenu de la dernière fois
+    const savedName = localStorage.getItem(PLAYER_NAME_KEY) || '';
+    if (savedName) {
+      $('host-name').value = savedName;
+      $('join-name').value = savedName;
+    }
 
     // Clé API mémorisée par erreur (ex. l'adresse du site) : on l'oublie
     const savedKey = localStorage.getItem('hitster_apikey') || '';
@@ -122,8 +157,14 @@ const App = (() => {
   function renderLocalSetup() {
     const list = $('local-players-list');
     list.innerHTML = '';
-    addLocalPlayerRow(state.localSettings?.firstPlayerName || '');
-    addLocalPlayerRow('');
+    // Noms de la dernière partie ; le premier est remplacé par « Ton nom » s'il est rempli
+    let saved = [];
+    try { saved = JSON.parse(localStorage.getItem(LOCAL_PLAYERS_KEY) || '[]'); } catch {}
+    const first = state.localSettings?.firstPlayerName || saved[0] || '';
+    const others = saved.slice(1).filter(n => n && n !== first);
+    addLocalPlayerRow(first);
+    if (others.length) others.slice(0, 7).forEach(n => addLocalPlayerRow(n));
+    else addLocalPlayerRow('');
   }
 
   function addLocalPlayerRow(value) {
@@ -164,7 +205,12 @@ const App = (() => {
     for (let i = 1; i < names.length; i++) {
       gs = Game.addPlayer(gs, Game.makePlayerId(), names[i]);
     }
+    // Ordre de jeu tiré au sort (pas toujours le même premier joueur)
+    const order = Game.randomTurnOrder(gs.players);
+    Object.values(gs.players).forEach(p => { p.order = order[p.id]; });
     gs.status = 'playing';
+
+    localStorage.setItem(LOCAL_PLAYERS_KEY, JSON.stringify(names));
 
     state.localMode = true;
     state.gameState = gs;
@@ -189,13 +235,21 @@ const App = (() => {
       else { badge.style.display = 'none'; }
     }
     renderScoreChips(gs);
+    $('screen-game').classList.add('local');
+    _renderBoard(gs);          // téléphone : précédent / suivant
+    _renderLocalRows(gs);      // grand écran : tous les joueurs, rangées fixes
 
-    showPhase('wait');
-    $('wait-avatar').textContent = (currentPlayer?.name || '?')[0].toUpperCase();
-    $('wait-avatar').style.borderColor = currentPlayer?.color || 'var(--border-strong)';
-    $('wait-text').textContent = "c'est ton tour !";
-    $('local-ready-btn').style.display = 'block';
-    $('wait-timeline-preview').style.display = 'none';
+    // Même appareil pour tous : pas d'étape « Je suis prêt », on passe directement au tirage
+    $('draw-prompt').textContent = `${currentPlayer?.name || '…'}, c'est ton tour !`;
+    localReady();
+    _scrollToAction();
+  }
+
+  // Grand écran « Même écran » : amène la zone d'action (et le joueur en cours juste dessous) à l'écran
+  function _scrollToAction() {
+    if (!_isLocalWide()) return;
+    const phase = [...document.querySelectorAll('#screen-game .phase')].find(p => p.style.display !== 'none');
+    phase?.scrollIntoView({ block: 'start', behavior: 'smooth' });
   }
 
   function localReady() {
@@ -359,6 +413,7 @@ const App = (() => {
   async function createGame() {
     const name = $('host-name').value.trim();
     const mode = document.querySelector('input[name="game-mode"]:checked')?.value || 'multi';
+    _rememberName(name);
     const settings = {
       winScore: parseInt($('win-val').textContent) || 10,
       showInfo: $('opt-show-info').checked,
@@ -375,7 +430,7 @@ const App = (() => {
       return;
     }
 
-    if (!name) { toast('Entre ton prénom', 'error'); return; }
+    if (!name) { _flagMissingName('host-name'); return; }
 
     state.myId = state.myId || Game.makePlayerId();
 
@@ -445,7 +500,8 @@ const App = (() => {
   async function joinGame() {
     const name = $('join-name').value.trim();
     const code = $('join-code').value.trim().toUpperCase();
-    if (!name) { toast('Entre ton prénom', 'error'); return; }
+    if (!name) { _flagMissingName('join-name'); return; }
+    _rememberName(name);
     if (!code) { toast('Entre le code de la partie', 'error'); return; }
 
     waitForFirebase(async () => {
@@ -521,6 +577,12 @@ const App = (() => {
       renderGame(gs);
     } else if (gs.status === 'playing') {
       const isMyTurn = Game.getCurrentPlayerId(gs) === state.myId;
+      // Pendant que j'écoute et place ma carte, ne pas revenir à « Tirer une carte »
+      // (ex. carte suivante après une vidéo non disponible) : juste rafraîchir les scores
+      if (isMyTurn && $('phase-place')?.style.display !== 'none') {
+        renderScoreChips(gs);
+        return;
+      }
       if (inResultPhase) {
         if (!isMyTurn) {
           clearTimeout(state.resultTimer); // un autre joue, annule le timer
@@ -587,7 +649,16 @@ const App = (() => {
     waitForFirebase(async () => {
       const { ref, update } = window._fbImports;
       const db = getDb();
-      await update(ref(db, 'games/' + state.gameCode), { status: 'playing' });
+      // Ordre de jeu tiré au sort au lancement, enregistré pour tous les joueurs
+      const order = Game.randomTurnOrder(state.gameState?.players || {});
+      const changes = { status: 'playing', currentPlayerIndex: 0 };
+      Object.entries(order).forEach(([id, rank]) => { changes[`players/${id}/order`] = rank; });
+      try {
+        await update(ref(db, 'games/' + state.gameCode), changes);
+      } catch (e) {
+        console.error('Lancement refusé :', e);
+        toast('Impossible de lancer la partie', 'error');
+      }
     });
   }
 
@@ -618,15 +689,21 @@ const App = (() => {
 
     renderScoreChips(gs);
 
+    $('screen-game').classList.remove('local');
+    _renderBoard(gs);
+
     if (!isMyTurn) {
       showPhase('wait');
       const initials = (currentPlayer?.name || '?')[0].toUpperCase();
       $('wait-avatar').textContent = initials;
       $('wait-avatar').style.borderColor = currentPlayer?.color || 'var(--border-strong)';
-      renderTimelineMini($('timeline-mini-wait'), me?.timeline || []);
+      $('wait-text').textContent = `${currentPlayer?.name || '…'} joue son tour…`;
+      $('wait-tl-label').textContent = 'Ta ligne du temps';
+      renderTimelineScroll($('timeline-mini-wait'), me?.timeline || []);
     } else {
       // My turn — show draw phase
       showPhase('draw');
+      $('draw-prompt').textContent = "C'est ton tour !";
       const tl = me?.timeline || [];
       const earned = tl.filter(c => !c.isAnchor).length;
       $('tl-count').textContent = earned;
@@ -635,10 +712,99 @@ const App = (() => {
     }
   }
 
+  // ── « Même écran » sur grand écran : une rangée par joueur, toujours dans le même ordre ──
+  //   interactiveSong : pendant le placement, les « + » apparaissent dans la rangée du joueur en cours
+  //   timelineOf      : lignes du temps à afficher à la place de celles de gs (résultat d'un placement)
+  //   highlightId     : carte à mettre en évidence (celle qu'on vient de gagner)
+  function _renderLocalRows(gs, { interactiveSong = null, timelineOf = {}, highlightId = null } = {}) {
+    const top = $('local-rows-top');   // joueurs avant le joueur en cours (au-dessus de la zone d'action)
+    const el = $('local-rows');        // joueur en cours et suivants (sous la zone d'action)
+    if (!_isLocalWide()) {
+      [top, el].forEach(c => { c.style.display = 'none'; c.innerHTML = ''; });
+      return;
+    }
+    const currentId = Game.getCurrentPlayerId(gs);
+    const ids = Game.getPlayerOrder(gs);
+    const split = Math.max(0, ids.indexOf(currentId));
+    const rowHtml = id => {
+      const p = gs.players[id];
+      const cards = (timelineOf[id] || p.timeline || []).filter(c => !c.isAnchor).length;
+      const isCurrent = id === currentId;
+      return `
+        <div class="local-row${isCurrent ? ' current' : ''}${p.eliminated ? ' eliminated' : ''}" id="lrow-${id}">
+          <div class="lrow-head">
+            <span class="board-dot" style="background:${p.color}"></span>
+            <span class="lrow-name">${esc(p.name)}</span>
+            <span class="lrow-score">${cards} / ${gs.winScore || 10}</span>
+            ${isCurrent ? '<span class="lrow-badge">À toi !</span>' : ''}
+            ${p.eliminated ? '<span class="lrow-badge out">Éliminé</span>' : ''}
+          </div>
+          <div class="lrow-tl" id="lrow-tl-${id}"></div>
+        </div>`;
+    };
+    top.innerHTML = ids.slice(0, split).map(rowHtml).join('');
+    el.innerHTML = ids.slice(split).map(rowHtml).join('');
+    top.style.display = split ? '' : 'none';
+    el.style.display = '';
+    // Pochettes : retrouvées parmi les chansons de la partie (rien de plus à charger)
+    const thumbs = {};
+    (gs.songs || []).forEach(s => { if (s?.id && s.thumb) thumbs[s.id] = s.thumb; });
+    const thumbOf = id => thumbs[id] || '';
+
+    ids.forEach(id => {
+      const box = $('lrow-tl-' + id);
+      const tl = timelineOf[id] || gs.players[id].timeline || [];
+      if (interactiveSong && id === currentId) {
+        box.classList.add('timeline-interactive');
+        renderTimelineInteractive(box, tl, interactiveSong, thumbOf);
+      } else {
+        box.classList.add('timeline-scroll');
+        renderTimelineScroll(box, tl, highlightId, thumbOf);
+      }
+    });
+  }
+
+  // ── Plateau : lignes du temps du joueur précédent (au-dessus) et du suivant (en dessous) ──
+  // Le joueur en cours reste au milieu (phases du tour). À 2 joueurs, une seule rangée.
+  // « Chacun son écran » : plateau masqué sur téléphone par le CSS (.board-multi).
+  function _renderBoard(gs) {
+    const order = Game.getActiveOrder(gs);          // joueurs non éliminés, dans l'ordre de jeu
+    const currentId = Game.getCurrentPlayerId(gs);
+    const n = order.length;
+    const i = order.indexOf(currentId);
+    const prevId = n > 1 && i >= 0 ? order[(i - 1 + n) % n] : null;
+    const nextId = n > 2 && i >= 0 ? order[(i + 1) % n] : null;
+    _renderBoardRow($('board-prev'), gs, prevId, n === 2 ? 'Adversaire' : 'Précédent');
+    _renderBoardRow($('board-next'), gs, nextId, 'Suivant');
+  }
+
+  function _renderBoardRow(el, gs, playerId, label) {
+    const p = playerId ? gs.players[playerId] : null;
+    el.classList.toggle('board-multi', !state.localMode);
+    if (!p) { el.innerHTML = ''; el.style.display = 'none'; return; }
+    el.style.display = '';
+    const cards = (p.timeline || []).filter(c => !c.isAnchor).length;
+    const isMe = !state.localMode && playerId === state.myId;
+    // Ouvert sur grand écran ; replié sur téléphone (touchable pour l'ouvrir)
+    const open = window.matchMedia('(min-width: 760px)').matches;
+    el.innerHTML = `
+      <details class="board-row"${open ? ' open' : ''}>
+        <summary>
+          <span class="board-dot" style="background:${p.color}"></span>
+          <span class="board-label">${label}</span>
+          <b>${esc(p.name)}${isMe ? ' (toi)' : ''}</b>
+          <span class="board-count">${cards} carte${cards > 1 ? 's' : ''}</span>
+        </summary>
+        <div class="timeline-scroll board-tl"></div>
+      </details>`;
+    renderTimelineScroll(el.querySelector('.board-tl'), p.timeline || []);
+  }
+
   function showPhase(name) {
     ['wait', 'draw', 'place', 'result'].forEach(p => {
       const el = $('phase-' + p);
-      if (el) el.style.display = p === name ? 'flex' : 'none';
+      // '' = laisser le CSS décider (colonne sur téléphone, grille sur grand écran)
+      if (el) el.style.display = p === name ? '' : 'none';
     });
   }
 
@@ -680,8 +846,7 @@ const App = (() => {
 
   function cancelCard() {
     clearListenTimer();
-    const frame = $('yt-frame');
-    if (frame) frame.src = '';
+    _stopVideo();
     const gs = state.gameState;
     if (!gs) { showPhase('draw'); return; }
     if (state.localMode) {
@@ -730,22 +895,98 @@ const App = (() => {
     // Render interactive timeline
     const me = gs.players[state.myId];
     renderTimelineInteractive($('timeline-interactive'), me?.timeline || [], song);
+    // « Même écran » sur grand écran : les « + » apparaissent dans la rangée du joueur
+    if (_isLocalWide()) {
+      _renderLocalRows(gs, { interactiveSong: song });
+      _scrollToAction();
+    }
 
     // Lecteur YouTube intégré (pas besoin de clé API)
-    const wrap = $('yt-wrap');
-    const frame = $('yt-frame');
-    if (frame) frame.src = '';
     const videoId = song.id;
-
     if (videoId) {
       const start = 30;
-      wrap.innerHTML = `<iframe id="yt-frame" allow="autoplay; encrypted-media" allowfullscreen style="display:block;width:100%;height:180px;border:none;"></iframe>`;
-      $('yt-frame').src = `https://www.youtube.com/embed/${videoId}?autoplay=1&start=${start}&end=${start + (gs.listenSec || 30)}&rel=0`;
+      _playVideo(videoId, start, start + (gs.listenSec || 30));
     } else {
-      wrap.innerHTML = `<div style="display:flex;align-items:center;justify-content:center;height:60px;color:var(--text-dim);font-size:13px;font-style:italic;">
+      _stopVideo();
+      $('yt-wrap').innerHTML = `<div style="display:flex;align-items:center;justify-content:center;height:60px;color:var(--text-dim);font-size:13px;font-style:italic;">
         Vidéo non disponible — écoute sur YouTube Music 🎵
       </div>`;
     }
+  }
+
+  // ── Lecteur YouTube ─────────────────────────────────────────
+  // On utilise l'API officielle du lecteur (chargée au démarrage) pour être prévenu
+  // quand une vidéo refuse de jouer. Si elle n'est pas encore chargée : simple cadre.
+
+  function _loadYouTubeApi() {
+    if (window.YT?.Player || $('yt-api-script')) return;
+    const s = document.createElement('script');
+    s.id = 'yt-api-script';
+    s.src = 'https://www.youtube.com/iframe_api';
+    document.head.appendChild(s);
+  }
+
+  function _stopVideo() {
+    try { state.ytPlayer?.destroy(); } catch {}
+    state.ytPlayer = null;
+    const frame = $('yt-frame');
+    if (frame && frame.tagName === 'IFRAME') frame.src = '';
+  }
+
+  function _playVideo(videoId, start, end) {
+    _stopVideo();
+    const wrap = $('yt-wrap');
+    if (window.YT?.Player) {
+      wrap.innerHTML = '<div id="yt-frame"></div>';   // remplacé par le lecteur
+      state.ytPlayer = new YT.Player('yt-frame', {
+        videoId, width: '100%', height: '100%',
+        playerVars: { autoplay: 1, start, end, rel: 0, playsinline: 1 },
+        events: { onError: e => _onVideoError(videoId, e.data) },
+      });
+    } else {
+      wrap.innerHTML = `<iframe id="yt-frame" allow="autoplay; encrypted-media" allowfullscreen></iframe>`;
+      $('yt-frame').src = `https://www.youtube.com/embed/${videoId}?autoplay=1&start=${start}&end=${end}&rel=0`;
+    }
+  }
+
+  // Codes d'erreur du lecteur : 100 = introuvable ou privée ; 101 / 150 = lecture interdite
+  // sur les autres sites (souvent une maison de disques). 2 et 5 = erreurs passagères, ignorées.
+  function _onVideoError(videoId, code) {
+    if (![100, 101, 150].includes(code)) return;
+    const song = Game.getCurrentSong(state.gameState);
+    if (!song || song.id !== videoId) return;          // une autre carte est déjà en cours
+    const reason = code === 100 ? 'introuvable ou privée' : 'lecture interdite sur les autres sites';
+    toast(`Vidéo non disponible (${reason}) : carte suivante`, 'error');
+    if (_admin.isAdmin) _markUnplayable(videoId, `refusée par le lecteur : ${reason}`);
+    _skipToNextCard();
+  }
+
+  // Admin : marque la chanson « non jouable » dans la banque (écartée des prochaines parties)
+  function _markUnplayable(videoId, reason) {
+    waitForFirebase(async () => {
+      try {
+        const { ref, update } = window._fbImports;
+        await update(ref(getDb()), { [`songs/${videoId}/unplayable`]: reason });
+      } catch (e) {
+        console.warn('Chanson non marquée comme non jouable :', e.message);
+      }
+    });
+  }
+
+  // Passe à la carte suivante et la tire tout de suite (même joueur)
+  function _skipToNextCard() {
+    clearListenTimer();
+    _stopVideo();
+    const gs = state.gameState;
+    const idx = (gs.songIndex || 0) + 1;
+    state.gameState = { ...gs, songIndex: idx };
+    if (!state.localMode) {
+      waitForFirebase(async () => {
+        const { ref, update } = window._fbImports;
+        await update(ref(getDb(), 'games/' + state.gameCode), { songIndex: idx });
+      });
+    }
+    drawCard();
   }
 
   // ── Timeline renderers ─────────────────────────────────────
@@ -766,7 +1007,16 @@ const App = (() => {
     return groups;
   }
 
-  function renderTimelineScroll(container, timeline) {
+  // Pochette d'un groupe de cartes (même année) : la première trouvée, ou rien
+  function _groupThumb(group, thumbOf) {
+    if (!thumbOf) return '';
+    const url = group.cards.map(c => !c.isAnchor && thumbOf(c.id)).find(Boolean);
+    return url ? `<img class="tl-thumb" src="${esc(url)}" alt="" loading="lazy">` : '';
+  }
+
+  // highlightId : identifiant de la carte à mettre en évidence (celle qu'on vient de gagner)
+  // thumbOf     : fonction id → URL de pochette (affichée au-dessus de l'année), ou null
+  function renderTimelineScroll(container, timeline, highlightId = null, thumbOf = null) {
     const sorted = [...timeline].sort((a, b) => a.year - b.year);
     if (!sorted.length) {
       container.innerHTML = `<div style="font-size:13px;color:var(--text-dim);padding:8px 0;">Timeline vide</div>`;
@@ -775,27 +1025,15 @@ const App = (() => {
     const groups = groupByYear(sorted);
     container.innerHTML = groups.map((g, i) => `
       ${i > 0 ? '<div class="tl-line"></div>' : ''}
-      <div class="tl-card${g.cards[0].isAnchor ? ' anchor-card' : ''}">
+      <div class="tl-card${g.cards[0].isAnchor ? ' anchor-card' : ''}${highlightId && g.cards.some(c => c.id === highlightId) ? ' new-card' : ''}">
+        ${_groupThumb(g, thumbOf)}
         <div class="tl-year">${g.year}</div>
         ${g.cards.map(c => `<div class="tl-title">${c.isAnchor ? 'Départ' : esc(c.title)}</div>`).join('')}
       </div>
     `).join('');
   }
 
-  function renderTimelineMini(container, timeline) {
-    const sorted = [...timeline].sort((a, b) => a.year - b.year);
-    if (!sorted.length) {
-      container.innerHTML = `<div style="font-size:12px;color:var(--text-dim);">Vide</div>`;
-      return;
-    }
-    const groups = groupByYear(sorted);
-    container.innerHTML = groups.map((g, i) => `
-      ${i > 0 ? '<div class="tl-line"></div>' : ''}
-      <div class="tl-card-mini${g.cards[0].isAnchor ? ' anchor-card' : ''}">${g.year}</div>
-    `).join('');
-  }
-
-  function renderTimelineInteractive(container, timeline, _song) {
+  function renderTimelineInteractive(container, timeline, _song, thumbOf = null) {
     const sorted = [...timeline].sort((a, b) => a.year - b.year);
     let html = '';
 
@@ -807,6 +1045,7 @@ const App = (() => {
       groups.forEach(g => {
         html += `<div class="tl-line"></div>`;
         html += `<div class="tl-card${g.cards[0].isAnchor ? ' anchor-card' : ''}">`;
+        html += _groupThumb(g, thumbOf);
         html += `<div class="tl-year">${g.year}</div>`;
         g.cards.forEach(c => {
           html += `<div class="tl-title">${c.isAnchor ? 'Départ' : esc(c.title)}</div>`;
@@ -879,8 +1118,8 @@ const App = (() => {
   }
 
   function showResult(gs, song, correct, oldTimeline) {
-    const frame = $('yt-frame');
-    if (frame) frame.src = '';
+    state.resultGs = gs;   // état du tour qui vient d'être joué (pour une correction d'année)
+    _stopVideo();
 
     // Bouton Continuer
     $('result-next-btn').style.display = 'block';
@@ -907,19 +1146,21 @@ const App = (() => {
     }
 
     $('result-song').innerHTML = `
-      <div style="width:44px;height:44px;border-radius:var(--radius-sm);overflow:hidden;flex-shrink:0;background:var(--surface2);">
-        ${song.thumb ? `<img src="${song.thumb}" style="width:100%;height:100%;object-fit:cover">` : ''}
-      </div>
-      <div>
-        <div style="font-size:14px;font-weight:700;">${esc(song.title)}</div>
-        <div style="font-size:12px;color:var(--text-muted);">${esc(song.artist || '')} · ${song.year}</div>
+      <div class="rs-thumb">${song.thumb ? `<img src="${esc(song.thumb)}" alt="">` : '♪'}</div>
+      <div class="rs-info">
+        <div class="rs-title">${esc(song.title)}</div>
+        <div class="rs-artist">${esc(song.artist || '')}</div>
+        <div class="rs-year">${song.year}</div>
       </div>
     `;
 
     const newTimeline = correct
       ? [...oldTimeline, { id: song.id, title: song.title, artist: song.artist, year: song.year }]
       : oldTimeline;
-    renderTimelineScroll($('timeline-result'), newTimeline);
+    renderTimelineScroll($('timeline-result'), newTimeline, correct ? song.id : null);
+    if (_isLocalWide()) {
+      _renderLocalRows(gs, { timelineOf: { [state.myId]: newTimeline }, highlightId: correct ? song.id : null });
+    }
 
     // Mettre à jour les scores immédiatement (sans attendre Firebase)
     const nextState = Game.applyResult(gs, state.myId, song, correct);
@@ -1042,7 +1283,10 @@ const App = (() => {
     const newTimeline = isNowCorrect
       ? [...lp.oldTimeline, { id: correctedSong.id, title: correctedSong.title, artist: correctedSong.artist, year: newYear }]
       : lp.oldTimeline;
-    renderTimelineScroll($('timeline-result'), newTimeline);
+    renderTimelineScroll($('timeline-result'), newTimeline, isNowCorrect ? correctedSong.id : null);
+    if (_isLocalWide()) {
+      _renderLocalRows(state.resultGs || state.gameState, { timelineOf: { [lp.playerId]: newTimeline }, highlightId: isNowCorrect ? correctedSong.id : null });
+    }
 
     // Si le verdict change (raté → correct) : appliquer le point
     if (!wasCorrect && isNowCorrect) {
@@ -1108,11 +1352,33 @@ const App = (() => {
   }
 
   // ── Win screen ─────────────────────────────────────────────
+  // Pluie de confettis (CSS : .confetti-layer / .confetti), retirée après 6 s
+  function _confetti() {
+    const colors = [...Game.PLAYER_COLORS, '#8b5cff', '#ff3d9a', '#ffd166'];
+    const layer = document.createElement('div');
+    layer.className = 'confetti-layer';
+    for (let i = 0; i < 90; i++) {
+      const c = document.createElement('div');
+      c.className = 'confetti';
+      c.style.left = Math.random() * 100 + 'vw';
+      c.style.background = colors[i % colors.length];
+      c.style.animationDuration = (2.4 + Math.random() * 2.4) + 's';
+      c.style.animationDelay = (Math.random() * 0.8) + 's';
+      c.style.transform = `rotate(${Math.random() * 360}deg)`;
+      layer.appendChild(c);
+    }
+    document.body.appendChild(layer);
+    setTimeout(() => layer.remove(), 6000);
+  }
+
   function renderWin(gs) {
     go('win');
     const winner = gs.players[gs.winnerId];
     $('win-name').textContent = winner ? winner.name : '?';
     $('win-subtitle').textContent = `gagne la partie avec ${winner?.score || 0} cartes !`;
+    // Une seule pluie de confettis par partie (renderWin peut être rappelé à chaque mise à jour)
+    const confettiKey = `${state.gameCode || 'local'}:${gs.createdAt}:${gs.winnerId}`;
+    if (state.confettiFor !== confettiKey) { state.confettiFor = confettiKey; _confetti(); }
 
     const sorted = Game.getScoresSorted(gs);
     const ranks = ['🥇', '🥈', '🥉', '4e'];
@@ -1140,6 +1406,8 @@ const App = (() => {
   let _libRun = 0;              // incrémenté pour interrompre une synchro / recherche
   let _libPlaylists = {};       // copie locale de /playlists
   let _libSongs = {};           // copie locale de /songs
+  const DEFAULT_COUNTRY = 'CA';
+  let _libCountry = DEFAULT_COUNTRY;   // pays des joueurs (/settings/country)
   let _openPlaylistId = null;   // liste affichée dans l'écran des chansons
   let _checkRows = [];          // lignes de l'écran des chansons
   let _admin = { signedInWithGoogle: false, isAdmin: false, uid: null, name: '' };
@@ -1151,6 +1419,7 @@ const App = (() => {
     notfound:  'Introuvable sur MB',
     retry:     'À reprendre (MB indisponible)',
     excluded:  'Exclue des parties',
+    unplayable: 'Non jouable',
   };
 
   // ── Fiches de banque ──
@@ -1160,6 +1429,7 @@ const App = (() => {
     if (previous?.playlists) entry.playlists = previous.playlists;
     if (previous?.thumb) entry.thumb = previous.thumb;
     if (previous?.excluded) entry.excluded = true;
+    if (previous?.unplayable) entry.unplayable = previous.unplayable;
     return entry;
   }
 
@@ -1302,15 +1572,35 @@ const App = (() => {
     _setLibLoading('Lecture de la bibliothèque…');
     try {
       const { ref, get } = window._fbImports;
-      const [pl, songs] = await Promise.all([get(ref(getDb(), 'playlists')), get(ref(getDb(), 'songs'))]);
+      const [pl, songs, settings] = await Promise.all([
+        get(ref(getDb(), 'playlists')), get(ref(getDb(), 'songs')), get(ref(getDb(), 'settings')),
+      ]);
       _libPlaylists = pl.val() || {};
       _libSongs = songs.val() || {};
+      _libCountry = settings.val()?.country || DEFAULT_COUNTRY;
     } catch (e) {
       console.error('Lecture de la bibliothèque impossible :', e);
       toast('Lecture de la bibliothèque impossible', 'error');
     }
+    $('lib-country').value = _libCountry;
     _setLibLoading(null);
     renderLibrary();
+  }
+
+  // Pays des joueurs (restrictions régionales des vidéos), enregistré dans /settings/country
+  async function saveLibraryCountry() {
+    const country = ($('lib-country').value || '').trim().toUpperCase();
+    if (!/^[A-Z]{2}$/.test(country)) { toast('Code de pays à 2 lettres, par exemple CA', 'error'); return; }
+    try {
+      const { ref, set } = window._fbImports;
+      await set(ref(getDb(), 'settings/country'), country);
+      _libCountry = country;
+      $('lib-country').value = country;
+      toast(`Pays enregistré : ${country}. Resynchronise tes listes pour mettre à jour les vidéos bloquées.`);
+    } catch (e) {
+      console.error('Enregistrement du pays refusé :', e);
+      toast('Enregistrement refusé', 'error');
+    }
   }
 
   function _libApiKey() {
@@ -1326,11 +1616,12 @@ const App = (() => {
   }
 
   function _playlistStats(plId) {
-    const st = { total: 0, playable: 0, noYear: 0, excluded: 0 };
+    const st = { total: 0, playable: 0, noYear: 0, excluded: 0, unplayable: 0 };
     for (const e of Object.values(_libSongs)) {
       if (!e.playlists?.[plId]) continue;
       st.total++;
       if (e.excluded) st.excluded++;
+      else if (e.unplayable) st.unplayable++;
       else if (e.year) st.playable++;
       else st.noYear++;
     }
@@ -1347,6 +1638,7 @@ const App = (() => {
     const toProcess = Math.max(0, (p.songCount || 0) - st.total);
     return `<div class="sc-line">${p.songCount || 0} chansons sur YouTube · <b>${st.playable} jouables</b>` +
       `${st.noYear ? ` · ${st.noYear} sans année` : ''}${st.excluded ? ` · ${st.excluded} exclues` : ''}` +
+      `${st.unplayable ? ` · <span class="lib-warn">⚠ ${st.unplayable} non jouable${st.unplayable > 1 ? 's' : ''}</span>` : ''}` +
       `${toProcess ? ` · ${toProcess} à traiter` : ''}</div>
       <div class="sc-line"><span class="k">Dernière synchro :</span> ${synced}</div>`;
   }
@@ -1434,7 +1726,7 @@ const App = (() => {
     // 1. Relire la liste sur YouTube
     _setLibLoading(`${label} : lecture de YouTube…`);
     const { songs, warnings } = await YouTube.fetchPlaylistSongs(plId, apiKey,
-      msg => { if (run === _libRun) _setLibLoading(`${label} : ${msg}`); });
+      msg => { if (run === _libRun) _setLibLoading(`${label} : ${msg}`); }, _libCountry);
     if (run !== _libRun) return;
     warnings.forEach(w => toast(w, 'error'));
     // Lecture incomplète (erreur YouTube) : on ne retire aucune étiquette par prudence
@@ -1450,6 +1742,10 @@ const App = (() => {
       if (!e) continue;
       if (!e.playlists?.[plId]) updates[`songs/${s.id}/playlists/${plId}`] = true;
       if (s.thumb && !e.thumb) updates[`songs/${s.id}/thumb`] = s.thumb;
+      // Vidéo jouable ou non dans le lecteur intégré (undefined = état inconnu, on ne touche à rien)
+      if (s.unplayable !== undefined && (s.unplayable || null) !== (e.unplayable || null)) {
+        updates[`songs/${s.id}/unplayable`] = s.unplayable || null;
+      }
       const local = getUserCorrectedYear(s.artist, s.title);
       if (local && e.source !== 'manual') {
         Object.assign(updates, {
@@ -1488,6 +1784,7 @@ const App = (() => {
       if (run !== _libRun) return;
       entry.playlists = { [plId]: true };
       if (s.thumb) entry.thumb = s.thumb;
+      if (s.unplayable) entry.unplayable = s.unplayable;
       try {
         await _saveEntry(s.id, entry);
       } catch (e) {
@@ -1590,6 +1887,7 @@ const App = (() => {
   function _rowStatus(row) {
     if (row.searching) return 'searching';
     if (row.entry.excluded) return 'excluded';
+    if (row.entry.unplayable) return 'unplayable';
     if (row.entry.source === 'manual') return 'manual';
     return row.entry.status;  // ok | notfound | retry
   }
@@ -1705,7 +2003,7 @@ const App = (() => {
         <div class="sc-years">
           <span>Mise en ligne : ${e.uploadYear || '—'}</span>
           <span class="sc-final">Année banque : ${e.year || '—'}</span>
-          <span class="sc-badge">${CHECK_LABELS[status] || status}</span>
+          <span class="sc-badge">${status === 'unplayable' ? '⚠ Non jouable : ' + esc(e.unplayable) : (CHECK_LABELS[status] || status)}</span>
         </div>
         ${actions}
       </div>`;
@@ -1742,7 +2040,8 @@ const App = (() => {
     $('songs-summary').innerHTML =
       `<b>${_checkRows.length}</b> chansons dans la banque pour cette liste<br>` +
       `✅ ${count('ok')} OK · 🟣 ${count('manual')} corrections · 🟠 ${count('notfound')} introuvables · ` +
-      `🔴 ${count('retry')} à reprendre · 🚫 ${count('excluded')} exclues`;
+      `🔴 ${count('retry')} à reprendre · 🚫 ${count('excluded')} exclues` +
+      (count('unplayable') ? ` · ⚠ ${count('unplayable')} non jouables (à remplacer dans la liste YouTube)` : '');
     $('songs-admin').innerHTML = _admin.isAdmin
       ? `<button class="btn-secondary songs-small" onclick="App.retryFailedSongs()"${retry ? '' : ' disabled'}>Reprendre les échecs (${retry})</button>
          <button class="btn-secondary songs-small" onclick="App.retryNotFoundSongs()"${notFound ? '' : ' disabled'}>Relancer les introuvables (${notFound})</button>`
@@ -1780,6 +2079,42 @@ const App = (() => {
   // Init on load
   window.addEventListener('DOMContentLoaded', init);
 
+  // ── Plein écran ─────────────────────────────────────────────
+  // Bouton ⛶ (accueil et en-tête de la partie). Pour quitter : le même bouton,
+  // Échap sur un ordinateur, ou un balayage depuis le bord sur tablette.
+  async function toggleFullscreen() {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+    } catch (e) {
+      toast('Plein écran non disponible sur cet appareil', 'error');
+    }
+  }
+
+  function _updateFullscreenButtons() {
+    const on = !!document.fullscreenElement;
+    document.querySelectorAll('.fs-btn').forEach(b => {
+      b.textContent = b.classList.contains('fs-btn-game') ? (on ? '✕' : '⛶') : (on ? '✕ Quitter le plein écran' : '⛶ Plein écran');
+      b.title = on ? 'Quitter le plein écran' : 'Plein écran';
+    });
+  }
+  document.addEventListener('fullscreenchange', _updateFullscreenButtons);
+  // Navigateur sans plein écran (ex. iPhone) : boutons masqués
+  if (!document.fullscreenEnabled) document.documentElement.classList.add('no-fullscreen');
+
+  // Roulette de la souris sur une ligne du temps : défilement horizontal.
+  // Arrivé au bout (ou si la ligne tient à l'écran), la roulette fait défiler la page normalement.
+  document.addEventListener('wheel', e => {
+    if (e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;   // zoom, ou pavé tactile déjà horizontal
+    const el = e.target.closest?.('.timeline-scroll, .timeline-interactive');
+    if (!el || el.scrollWidth <= el.clientWidth) return;
+    const atStart = el.scrollLeft <= 0;
+    const atEnd = el.scrollLeft + el.clientWidth >= el.scrollWidth - 1;
+    if ((e.deltaY < 0 && atStart) || (e.deltaY > 0 && atEnd)) return;
+    e.preventDefault();
+    el.scrollLeft += e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY;   // Firefox compte parfois en lignes
+  }, { passive: false });
+
   return {
     go, showCreate, showJoin, stepWin, startOAuth,
     createGame, joinGame, shareCode, startGame,
@@ -1790,7 +2125,7 @@ const App = (() => {
     toggleInfo, toggleVideo,
     adminSignIn, adminSignOut, copyUid,
     openLibrary, addLibraryPlaylist, syncLibraryPlaylist, renameLibraryPlaylist, deleteLibraryPlaylist,
-    saveLibraryRename, cancelLibraryRename, clearHistory,
+    saveLibraryRename, cancelLibraryRename, clearHistory, toggleFullscreen, saveLibraryCountry,
     openPlaylistSongs, closePlaylistSongs, renderSongChecks, copySongChecks,
     retryFailedSongs, retryNotFoundSongs, saveManualYear, toggleExclude,
   };

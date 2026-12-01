@@ -68,6 +68,23 @@ Accueil → **🔑 Connexion admin** → **📚 Bibliothèque**.
 - **Chansons** : vérifier les années, **Corriger** à la main, **🚫 Exclure** une chanson,
   **Reprendre les échecs** (MusicBrainz indisponible) et **Relancer les introuvables**.
 - **Effacer l'historique des parties**.
+- **Pays des joueurs** (CA par défaut) : sert à repérer les vidéos bloquées dans ce pays.
+
+**Vidéos non jouables.** À chaque synchronisation, chaque vidéo est vérifiée : privée ou supprimée,
+intégration interdite, bloquée dans le pays des joueurs, ou réservée aux adultes. Ces chansons sont marquées
+« ⚠ Non jouable » (avec la raison), comptées à part et écartées des parties ; il suffit de les remplacer
+dans la liste YouTube puis de resynchroniser. Les blocages invisibles à l'avance (droits musicaux sur les
+autres sites) sont attrapés pendant la partie : le jeu passe à la carte suivante et, sur l'appareil de
+l'administrateur, marque la chanson « non jouable ». Une vidéo dont le son a été retiré reste indétectable.
+
+---
+
+## Plein écran et tablette
+
+- **Bouton ⛶** sur l'accueil et dans l'en-tête de la partie : plein écran. Pour quitter : le même bouton,
+  **Échap** sur un ordinateur, ou un balayage depuis le bord de l'écran sur tablette.
+- **Comme une application** : dans Chrome, menu **⋮ → Ajouter à l'écran d'accueil** (ou **Installer l'application**).
+  L'icône ▶ ouvre alors le jeu directement en plein écran (`public/manifest.json`, icônes dans `public/icons/`).
 
 ---
 

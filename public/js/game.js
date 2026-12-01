@@ -80,10 +80,26 @@ const Game = (() => {
     };
   }
 
-  // Tous les joueurs triés par ordre d'arrivée
+  // Ordre de jeu : le rang tiré au sort au lancement (order), sinon l'ordre d'arrivée
+  function byTurnOrder(a, b) {
+    const ka = a.order ?? a.joinedAt, kb = b.order ?? b.joinedAt;
+    return ka - kb;
+  }
+
+  // Tire au sort l'ordre de jeu : { idJoueur: rang (0, 1, 2…) }
+  function randomTurnOrder(players, random = Math.random) {
+    const ids = Object.keys(players);
+    for (let i = ids.length - 1; i > 0; i--) {
+      const j = Math.floor(random() * (i + 1));
+      [ids[i], ids[j]] = [ids[j], ids[i]];
+    }
+    return Object.fromEntries(ids.map((id, rank) => [id, rank]));
+  }
+
+  // Tous les joueurs triés dans l'ordre de jeu
   function getPlayerOrder(state) {
     return Object.values(state.players)
-      .sort((a, b) => a.joinedAt - b.joinedAt)
+      .sort(byTurnOrder)
       .map(p => p.id);
   }
 
@@ -91,7 +107,7 @@ const Game = (() => {
   function getActiveOrder(state) {
     return Object.values(state.players)
       .filter(p => !p.eliminated)
-      .sort((a, b) => a.joinedAt - b.joinedAt)
+      .sort(byTurnOrder)
       .map(p => p.id);
   }
 
@@ -172,7 +188,7 @@ const Game = (() => {
 
     // Trouver le prochain joueur actif dans l'ordre complet
     const fullOrder = Object.values(updatedPlayers)
-      .sort((a, b) => a.joinedAt - b.joinedAt)
+      .sort(byTurnOrder)
       .map(p => p.id);
     const currentPosInFull = fullOrder.indexOf(playerId);
     let nextPlayerId = null;
@@ -185,7 +201,7 @@ const Game = (() => {
     }
     const newActiveOrder = Object.values(updatedPlayers)
       .filter(p => !p.eliminated)
-      .sort((a, b) => a.joinedAt - b.joinedAt)
+      .sort(byTurnOrder)
       .map(p => p.id);
     const nextIndex = nextPlayerId ? Math.max(0, newActiveOrder.indexOf(nextPlayerId)) : 0;
 
@@ -338,7 +354,7 @@ const Game = (() => {
   }
 
   function _isPlayable(e, minYear, maxYear) {
-    return !e.excluded && e.year >= minYear && e.year <= maxYear;
+    return !e.excluded && !e.unplayable && e.year >= minYear && e.year <= maxYear;   // unplayable : vidéo non lisible
   }
 
   // Identité d'une chanson, indépendante de la vidéo : artiste principal + titre propre,
@@ -369,6 +385,7 @@ const Game = (() => {
     createGameState,
     addPlayer,
     getPlayerOrder,
+    randomTurnOrder,
     getActiveOrder,
     getCurrentPlayerId,
     getCurrentSong,

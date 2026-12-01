@@ -19,6 +19,7 @@
         "checkedAt": { ".validate": "newData.isNumber()" },
         "thumb":   { ".validate": "newData.isString() && newData.val().length <= 500" },
         "excluded": { ".validate": "newData.isBoolean()" },
+        "unplayable": { ".validate": "newData.isString() && newData.val().length <= 120" },
         "playlists": {
           "$playlistId": { ".validate": "newData.val() === true" }
         }
@@ -31,6 +32,12 @@
         ".write": "auth != null && (newData.exists() || root.child('admins').child(auth.uid).val() === true)",
         ".validate": "$videoId.matches(/^[A-Za-z0-9_-]{6,20}$/) && newData.val() === now"
       }
+    },
+
+    "settings": {
+      ".read": "auth != null",
+      ".write": "auth != null && root.child('admins').child(auth.uid).val() === true",
+      "country": { ".validate": "newData.isString() && newData.val().matches(/^[A-Z]{2}$/)" }
     },
 
     "historyResetAt": {
@@ -83,7 +90,8 @@
             ".validate": "newData.hasChildren(['id', 'name', 'score'])",
             "id": { ".validate": "newData.val() === $pid" },
             "name": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 20" },
-            "score": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 200" }
+            "score": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 200" },
+            "order": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() < 50" }
           }
         }
       }

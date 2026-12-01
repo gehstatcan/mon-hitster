@@ -1,21 +1,29 @@
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
 :root {
-  --bg: #f5f4f0;
-  --surface: #ffffff;
-  --surface2: #ebe9e3;
-  --border: rgba(0,0,0,0.09);
-  --border-strong: rgba(0,0,0,0.16);
-  --text: #1a1917;
-  --text-muted: rgba(26,25,23,0.5);
-  --text-dim: rgba(26,25,23,0.3);
-  --accent: #5c3bff;
-  --accent-dim: rgba(92,59,255,0.1);
+  /* Thème foncé « soirée » */
+  color-scheme: dark;                 /* contrôles natifs (cases, flèches, défilement) en foncé */
+  --bg: #0d0b1e;                      /* bleu nuit presque noir */
+  --surface: #17142e;                 /* cartes, champs */
+  --surface2: #221e40;                /* survols, fonds secondaires */
+  --border: rgba(255,255,255,0.08);
+  --border-strong: rgba(255,255,255,0.18);
+  --text: #f4f2ff;
+  --text-muted: rgba(244,242,255,0.76);
+  --text-dim: rgba(244,242,255,0.58);
+  --accent: #8b5cff;                  /* violet électrique */
+  --accent-light: #b89cff;            /* violet lisible en texte sur fond foncé */
+  --accent-dim: rgba(139,92,255,0.18);
   --accent-text: #ffffff;
-  --success: #16a34a;
-  --success-bg: rgba(22,163,74,0.08);
-  --danger: #dc2626;
-  --danger-bg: rgba(220,38,38,0.08);
+  --accent-2: #ff3d9a;                /* magenta */
+  --year: #ffd166;                    /* années de la ligne du temps */
+  --success: #3ddc84;
+  --success-bg: rgba(61,220,132,0.12);
+  --danger: #ff5d6c;
+  --danger-bg: rgba(255,93,108,0.12);
+  --warning: #ffb547;
+  --warning-bg: rgba(255,181,71,0.12);
+  --glow: 0 0 24px rgba(139,92,255,0.45);
   --radius: 12px;
   --radius-sm: 8px;
   --font-display: 'Syne', sans-serif;
@@ -63,7 +71,7 @@ body { font-family: var(--font-display); -webkit-font-smoothing: antialiased; }
   top: -20%;
   left: 50%; transform: translateX(-50%);
   width: 320px; height: 320px;
-  background: radial-gradient(circle, rgba(92,59,255,0.08) 0%, transparent 70%);
+  background: radial-gradient(circle, rgba(139,92,255,0.35) 0%, transparent 70%);
   pointer-events: none;
 }
 
@@ -262,7 +270,7 @@ input::placeholder { color: var(--text-dim); }
 }
 .lc-share {
   background: var(--accent-dim);
-  border: 1px solid rgba(92,59,255,0.25);
+  border: 1px solid rgba(139,92,255,0.45);
   color: var(--accent);
   border-radius: var(--radius-sm);
   padding: 10px 20px;
@@ -609,8 +617,8 @@ input::placeholder { color: var(--text-dim); }
   font-size: 16px; font-weight: 700;
   text-align: center;
 }
-.result-banner.correct { background: var(--success-bg); color: var(--success); border: 1px solid rgba(74,222,128,0.2); }
-.result-banner.wrong { background: var(--danger-bg); color: var(--danger); border: 1px solid rgba(248,113,113,0.2); }
+.result-banner.correct { background: var(--success-bg); color: var(--success); border: 1px solid rgba(61,220,132,0.35); }
+.result-banner.wrong { background: var(--danger-bg); color: var(--danger); border: 1px solid rgba(255,93,108,0.35); }
 
 .result-song {
   display: flex; align-items: center; gap: 10px;
@@ -745,7 +753,7 @@ input::placeholder { color: var(--text-dim); }
 }
 .song-check.st-ok        { border-left-color: var(--success); }
 .song-check.st-manual    { border-left-color: var(--accent); }
-.song-check.st-notfound  { border-left-color: #d97706; }
+.song-check.st-notfound  { border-left-color: var(--warning); }
 .song-check.st-retry     { border-left-color: var(--danger); }
 .song-check.st-searching { border-left-color: var(--accent); opacity: 0.8; }
 .song-check.st-excluded { border-left-color: var(--text-dim); opacity: 0.6; }
@@ -765,7 +773,7 @@ input::placeholder { color: var(--text-dim); }
 }
 .st-ok       .sc-badge { background: var(--success-bg); color: var(--success); }
 .st-manual   .sc-badge, .st-searching .sc-badge { background: var(--accent-dim); color: var(--accent); }
-.st-notfound .sc-badge { background: rgba(217,119,6,0.1); color: #b45309; }
+.st-notfound .sc-badge { background: var(--warning-bg); color: var(--warning); }
 .st-retry    .sc-badge { background: var(--danger-bg); color: var(--danger); }
 
 .songs-admin {
@@ -810,3 +818,549 @@ input::placeholder { color: var(--text-dim); }
 .year-range input { width: 84px; }
 .create-count { margin-top: 8px; font-size: 13px; color: var(--accent); font-weight: 600; }
 .lib-footer { padding: 0 20px 2rem; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+
+/* Champ en ligne : « Durée de l'extrait [90] secondes » */
+.inline-field { display: flex; align-items: center; gap: 12px; margin-top: 12px; font-size: 13px; color: var(--text-muted); }
+.inline-field .field-label { margin: 0; white-space: nowrap; }
+.inline-field input {
+  width: 70px; text-align: center; padding: 7px 6px;
+  font-family: var(--font-mono); font-size: 14px;
+  border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+  background: var(--surface); color: var(--text);
+}
+
+/* ═════════════════════════════════════════════════════════════
+   GRANDS ÉCRANS (laptop)
+   Sur téléphone, rien ne change. Au-delà de 760 px, chaque écran
+   centre son contenu dans une colonne de largeur adaptée (--col).
+   ═════════════════════════════════════════════════════════════ */
+
+/* Contour visible pour la navigation au clavier */
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Survol (souris seulement) */
+@media (hover: hover) {
+  .btn-primary:hover { filter: brightness(1.1); }
+  .btn-secondary:hover { background: var(--surface2); }
+  .btn-link:hover { color: var(--text); }
+  .lib-card, .create-pl-row, .song-check, .toggle-item { transition: border-color 0.15s, box-shadow 0.15s; }
+  .lib-card:hover, .create-pl-row:hover, .song-check:hover, .toggle-item:hover {
+    border-color: var(--border-strong);
+    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
+  }
+}
+
+@media (min-width: 760px) {
+  .screen { --col: 560px; }
+  .screen.active {
+    padding-left: max(0px, calc((100% - var(--col)) / 2));
+    padding-right: max(0px, calc((100% - var(--col)) / 2));
+  }
+
+  #screen-home    { --col: 460px; }
+  #screen-create  { --col: 1100px; }
+  #screen-library, #screen-songs { --col: 1200px; }
+  #screen-game    { --col: 980px; }
+
+  /* Accueil : bloc centré verticalement plutôt qu'un grand vide au milieu */
+  #screen-home.active { justify-content: center; gap: 1rem; }
+  .home-hero { flex: 0 0 auto; padding-top: 0; }
+
+  /* Bibliothèque et chansons : cartes en grille */
+  #lib-list, #songs-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+    align-items: start;
+  }
+  #lib-list > .lib-hint, #songs-list > .lib-hint { grid-column: 1 / -1; }
+  .songs-toolbar { flex-direction: row; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
+  .songs-toolbar .songs-summary { flex: 1 1 360px; }
+
+  /* Lecteur vidéo plus grand */
+  .yt-wrap iframe { height: 260px; }
+}
+
+/* Création de partie
+   Téléphone : les deux conteneurs sont « transparents » (display: contents)
+   et l'ordre habituel des sections est rétabli avec order.
+   Grand écran : deux vraies colonnes (listes à gauche, réglages à droite). */
+.create-main, .create-side { display: contents; }
+#screen-create .screen-header { order: 0; }
+#screen-create .cs-mode    { order: 2; }
+#screen-create .cs-name    { order: 1; }
+#screen-create .cs-lists   { order: 3; }
+#screen-create .cs-years   { order: 4; }
+#screen-create .cs-win     { order: 5; }
+#screen-create .cs-options { order: 6; }
+#screen-create #create-btn { order: 7; }
+
+@media (min-width: 1000px) {
+  #screen-create.active {
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    column-gap: 12px;
+    align-content: start;
+  }
+  #screen-create .screen-header { grid-column: 1 / -1; }
+  .create-main, .create-side { display: flex; flex-direction: column; align-self: start; }
+  /* Le bouton reste visible en haut à droite pendant qu'on fait défiler les listes */
+  .create-side { position: sticky; top: 64px; }
+}
+
+/* Partie : la chanson et le lecteur côte à côte, la ligne du temps en dessous */
+@media (min-width: 900px) {
+  #phase-place {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas:
+      "card  video"
+      "timer video"
+      "instr instr"
+      "tl    tl";
+    align-content: start;
+    gap: 16px;
+  }
+  #phase-place .song-card          { grid-area: card; }
+  #phase-place .listen-timer-wrap  { grid-area: timer; align-self: start; }
+  #phase-place .place-instructions { grid-area: instr; }
+  #phase-place .timeline-interactive { grid-area: tl; }
+  #phase-place .yt-wrap            { grid-area: video; }
+  .sc-thumb { width: 72px; height: 72px; }
+  .sc-title { font-size: 18px; }
+  .sc-artist { font-size: 14px; }
+}
+
+/* « Ton nom » : contour violet tant qu'il est vide, rouge + secousse si on l'oublie */
+#host-name:placeholder-shown { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-dim); }
+.field-error,
+#host-name.field-error:placeholder-shown {
+  border-color: var(--danger) !important;
+  box-shadow: 0 0 0 3px var(--danger-bg) !important;
+  animation: field-shake 0.4s ease-in-out;
+}
+@keyframes field-shake {
+  0%, 100% { transform: translateX(0); }
+  20%, 60% { transform: translateX(-6px); }
+  40%, 80% { transform: translateX(6px); }
+}
+
+/* ═════════════════════════════════════════════════════════════
+   THÈME « SOIRÉE » (foncé et festif)
+   Les couleurs viennent des variables de :root ; cette section
+   ajoute le fond lumineux, les dégradés et les animations.
+   ═════════════════════════════════════════════════════════════ */
+
+/* Fond : lueurs violette et magenta sur bleu nuit */
+#app {
+  background:
+    radial-gradient(1100px 600px at 12% -10%, rgba(139, 92, 255, 0.28), transparent 60%),
+    radial-gradient(900px 520px at 105% 105%, rgba(255, 61, 154, 0.20), transparent 60%),
+    var(--bg);
+}
+#screen-home { background: transparent; }
+
+/* En-têtes collants : translucides et flous plutôt qu'un aplat */
+.screen-header, .game-header {
+  background: rgba(13, 11, 30, 0.78);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+/* Titre de l'accueil en dégradé */
+.home-hero h1 {
+  background: linear-gradient(100deg, #ffffff 10%, var(--accent-light) 45%, var(--accent-2) 90%);
+  -webkit-background-clip: text; background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 6px 30px rgba(139, 92, 255, 0.35));
+}
+.logo-mark { color: var(--accent-2); }
+
+/* Boutons principaux : dégradé violet → magenta, lueur au survol */
+.btn-primary, .btn-draw {
+  background: linear-gradient(120deg, var(--accent) 0%, #b14dff 55%, var(--accent-2) 100%);
+  box-shadow: 0 6px 22px rgba(139, 92, 255, 0.30);
+}
+@media (hover: hover) {
+  .btn-primary:hover, .btn-draw:hover { filter: brightness(1.1); box-shadow: var(--glow); }
+}
+
+/* Textes en violet : la version claire, plus lisible sur fond foncé */
+.mode-opt:has(input:checked), .stepper span, .lc-code, .create-count, .win-hero h2,
+.field-hint a, .pr-host { color: var(--accent-light); }
+
+/* Code de partie : lumineux */
+.lc-code { text-shadow: 0 0 22px rgba(139, 92, 255, 0.55); }
+
+/* Ligne du temps : années en jaune chaud, cartes légèrement surélevées */
+.tl-year, .tl-mini-year { color: var(--year); }
+.tl-card { background: var(--surface2); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.30); }
+.tl-card.new-card {
+  border-color: var(--accent-2);
+  background: rgba(255, 61, 154, 0.14);
+  animation: card-glow 1.6s ease-in-out 2;
+}
+@keyframes card-glow {
+  0%, 100% { box-shadow: 0 4px 14px rgba(0, 0, 0, 0.30); }
+  50%      { box-shadow: 0 0 22px rgba(255, 61, 154, 0.65); }
+}
+
+/* Carte de la chanson et résultat : apparition */
+.song-card, .result-banner { animation: pop-in 0.35s cubic-bezier(.2, 1.4, .4, 1) both; }
+@keyframes pop-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.97); }
+  to   { opacity: 1; transform: none; }
+}
+.result-banner.correct { box-shadow: 0 0 26px rgba(61, 220, 132, 0.25); }
+.result-banner.wrong   { box-shadow: 0 0 26px rgba(255, 93, 108, 0.20); }
+
+/* Victoire : trophée qui rebondit + confettis (créés par App._confetti) */
+.win-trophy { animation: trophy-bounce 1.2s ease-in-out infinite; filter: drop-shadow(0 8px 24px rgba(255, 209, 102, 0.45)); }
+@keyframes trophy-bounce {
+  0%, 100% { transform: translateY(0) rotate(-4deg); }
+  50%      { transform: translateY(-12px) rotate(4deg); }
+}
+.confetti-layer { position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 50; }
+.confetti {
+  position: absolute; top: -12px;
+  width: 9px; height: 14px; border-radius: 2px;
+  animation: confetti-fall linear forwards;
+}
+@keyframes confetti-fall {
+  to { transform: translateY(105vh) rotate(720deg); opacity: 0.9; }
+}
+
+/* Moins d'animations pour les personnes qui le demandent dans leur système */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
+  .confetti-layer { display: none; }
+}
+
+/* ═════════════════════════════════════════════════════════════
+   LISIBILITÉ : petits textes un peu plus grands et plus contrastés
+   ═════════════════════════════════════════════════════════════ */
+.field-label, .mtp-label { font-size: 12px; color: var(--text-muted); }
+.field-hint { font-size: 13px; }
+.lib-hint { font-size: 13px; color: var(--text-muted); }
+.create-pl-n { font-size: 13px; color: var(--text-muted); margin-left: 4px; }
+.sc-num, .sc-badge { font-size: 12px; }
+.sc-years { font-size: 13px; }
+.songs-small { font-size: 13px; }
+.chip-win { color: var(--text-muted); }
+.tl-title { font-size: 11px; max-height: 30px; }
+.tl-year { font-size: 18px; }
+.wait-text { font-size: 20px; font-weight: 600; color: var(--text); }
+@media (min-width: 760px) {
+  .tl-card { width: 96px; padding: 10px 6px; }
+  .tl-title { font-size: 12px; max-height: 32px; }
+}
+
+/* ═════════════════════════════════════════════════════════════
+   PLATEAU : lignes du temps du joueur précédent et du suivant
+   ═════════════════════════════════════════════════════════════ */
+.board { padding: 10px 16px 0; flex-shrink: 0; }
+#board-next { padding: 0 16px 14px; }
+.board-row {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 10px 14px 4px;
+}
+.board-row summary {
+  list-style: none; cursor: pointer;
+  display: flex; align-items: center; gap: 10px;
+  font-size: 15px; color: var(--text-muted);
+  padding-bottom: 6px;
+}
+.board-row summary::-webkit-details-marker { display: none; }
+.board-row summary::after {
+  content: '▾'; margin-left: auto; color: var(--text-dim);
+  transition: transform 0.2s;
+}
+.board-row:not([open]) summary::after { transform: rotate(-90deg); }
+.board-dot { width: 11px; height: 11px; border-radius: 50%; flex-shrink: 0; }
+.board-label { font-size: 11px; letter-spacing: 1.5px; text-transform: uppercase; color: var(--text-dim); }
+.board-row b { color: var(--text); font-size: 16px; }
+.board-count { font-size: 13px; color: var(--text-muted); }
+.board-tl { padding: 4px 0 8px; }
+.board-tl .tl-card { width: 78px; padding: 6px 4px; opacity: 0.92; }
+.board-tl .tl-year { font-size: 16px; }
+
+/* Joueur en cours : sa ligne du temps au milieu, mise en évidence */
+#screen-game .my-timeline-preview {
+  background: var(--surface);
+  border: 1px solid rgba(139, 92, 255, 0.55);
+  box-shadow: 0 0 22px rgba(139, 92, 255, 0.18);
+  border-radius: var(--radius);
+  padding: 12px 14px 4px;
+}
+
+/* « Chacun son écran » : pas de plateau sur téléphone (ni téléphone à l'horizontale) */
+@media (max-width: 759px), (max-height: 500px) {
+  .board.board-multi { display: none !important; }
+}
+
+/* ═════════════════════════════════════════════════════════════
+   « MÊME ÉCRAN » SUR LAPTOP (≥ 1000 px) — option B
+   En haut : bandeau d'action de HAUTEUR FIXE (les rangées ne bougent
+   jamais d'une phase à l'autre). En dessous : une rangée par joueur,
+   toujours dans le même ordre. Tout est en grand. Défilement vertical
+   si les joueurs ne tiennent pas à l'écran.
+   ═════════════════════════════════════════════════════════════ */
+@media (min-width: 1000px) {
+  #screen-game.local.active { padding-left: 28px; padding-right: 28px; }
+
+  /* Remplacés par les rangées */
+  #screen-game.local #board-prev, #screen-game.local #board-next,
+  #screen-game.local .my-timeline-preview,
+  #screen-game.local #timeline-interactive,
+  #screen-game.local #timeline-result,
+  #screen-game.local .place-instructions { display: none !important; }
+
+  /* En-tête */
+  #screen-game.local .game-header { padding: 16px 4px; }
+  #screen-game.local .gh-turn { font-size: 14px; }
+  #screen-game.local .gh-player { font-size: 28px; }
+
+  /* Bandeau d'action : hauteur fixe */
+  #screen-game.local .phase {
+    flex: 0 0 auto;
+    height: 340px;
+    overflow: hidden;
+    padding: 18px 0;
+  }
+
+  /* Attente : avatar + nom, et le bouton à côté */
+  #screen-game.local #phase-wait { flex-direction: row; align-items: center; justify-content: center; gap: 48px; }
+  #screen-game.local .wait-card { flex: 0 0 auto; flex-direction: row; gap: 20px; }
+  #screen-game.local .wait-avatar { width: 96px; height: 96px; font-size: 40px; }
+  #screen-game.local .wait-text { font-size: 34px; font-weight: 700; }
+  #screen-game.local #local-ready-btn { width: 340px !important; margin: 0 !important; padding: 22px; font-size: 22px; }
+
+  /* Tirage */
+  #screen-game.local #phase-draw { flex-direction: row; align-items: center; justify-content: center; gap: 48px; }
+  #screen-game.local .draw-prompt { font-size: 38px; padding: 0; }
+  #screen-game.local .btn-draw { width: 420px; padding: 34px; font-size: 26px; }
+  #screen-game.local .draw-icon { font-size: 48px; }
+
+  /* Écoute : chanson et minuterie à gauche, vidéo à droite */
+  #screen-game.local #phase-place {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas: "card video" "timer video";
+    grid-template-rows: auto 1fr;
+  }
+  #screen-game.local .song-card { padding: 20px; }
+  #screen-game.local .sc-thumb { width: 110px; height: 110px; }
+  #screen-game.local .sc-title { font-size: 28px; }
+  #screen-game.local .sc-artist { font-size: 20px; }
+  #screen-game.local .yt-wrap iframe { height: 300px; }
+
+  /* Résultat : verdict à gauche, boutons à droite */
+  #screen-game.local #phase-result {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 380px;
+    grid-template-areas: "banner next" "song correct" "hint hint";
+    align-content: start;
+    gap: 14px 24px;
+  }
+  #screen-game.local .result-banner { grid-area: banner; font-size: 22px; padding: 18px 20px; }
+  #screen-game.local .result-song { grid-area: song; }
+  #screen-game.local #result-next-btn { grid-area: next; width: 100% !important; margin: 0 !important; padding: 20px; font-size: 22px; }
+  #screen-game.local .year-correction-wrap { grid-area: correct; }
+  #screen-game.local .result-next-hint { grid-area: hint; font-size: 18px; }
+
+  /* Rangées des joueurs */
+  .local-rows { display: flex; flex-direction: column; gap: 14px; padding: 4px 0 28px; }
+  .local-row {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 14px 20px 4px;
+    transition: border-color 0.2s, box-shadow 0.2s, background 0.2s;
+  }
+  .local-row.current {
+    border-color: var(--accent);
+    background: rgba(139, 92, 255, 0.09);
+    box-shadow: 0 0 28px rgba(139, 92, 255, 0.30);
+  }
+  .local-row.eliminated { opacity: 0.45; }
+  .lrow-head { display: flex; align-items: center; gap: 14px; }
+  .lrow-head .board-dot { width: 16px; height: 16px; }
+  .lrow-name { font-size: 26px; font-weight: 800; color: var(--text); }
+  .lrow-score { font-family: var(--font-mono); font-size: 20px; color: var(--text-muted); }
+  .lrow-badge {
+    font-size: 15px; font-weight: 800; letter-spacing: 0.5px;
+    padding: 5px 14px; border-radius: 999px; color: #fff;
+    background: linear-gradient(120deg, var(--accent), var(--accent-2));
+  }
+  .lrow-badge.out { background: var(--danger-bg); color: var(--danger); }
+
+  /* Lignes du temps : grandes cartes, hauteur constante (placement ou non) */
+  .lrow-tl {
+    min-height: 160px;
+    padding: 12px 2px 14px !important;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-strong) transparent;
+  }
+  .lrow-tl .tl-card { width: 128px; padding: 14px 8px; }
+  .lrow-tl .tl-year { font-size: 32px; }
+  .lrow-tl .tl-title { font-size: 14px; max-height: 40px; line-height: 1.35; }
+  .lrow-tl .tl-line { width: 18px; }
+  .lrow-tl .tl-slot { width: 92px; height: 132px; font-size: 44px; }
+}
+
+/* ── Résultat : pochette, titre, artiste, année ── */
+.rs-thumb {
+  width: 64px; height: 64px; flex-shrink: 0;
+  border-radius: var(--radius-sm); overflow: hidden;
+  background: var(--surface2);
+  display: flex; align-items: center; justify-content: center;
+  color: var(--text-dim); font-size: 24px;
+}
+.rs-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.rs-info { min-width: 0; }
+.rs-title { font-size: 17px; font-weight: 800; color: var(--text); }
+.rs-artist { font-size: 14px; color: var(--text-muted); margin-top: 2px; }
+.rs-year { font-family: var(--font-mono); font-size: 16px; color: var(--year); margin-top: 4px; }
+
+/* ── Pochettes dans les cartes de la ligne du temps ── */
+.tl-thumb {
+  display: block; width: 100%; aspect-ratio: 16 / 9;
+  object-fit: cover; border-radius: 6px; margin-bottom: 8px;
+  background: var(--surface);
+}
+
+@media (min-width: 1000px) {
+  /* Résultat en grand */
+  #screen-game.local .result-song { gap: 22px; padding: 18px 22px; }
+  #screen-game.local .rs-thumb { width: 200px; height: 112px; font-size: 40px; }
+  #screen-game.local .rs-title { font-size: 32px; line-height: 1.15; }
+  #screen-game.local .rs-artist { font-size: 22px; margin-top: 6px; }
+  #screen-game.local .rs-year { font-size: 26px; margin-top: 8px; }
+
+  /* Rangées un peu plus hautes pour les pochettes ; même hauteur au placement */
+  .lrow-tl { min-height: 210px; }
+  .lrow-tl .tl-slot { height: 176px; }
+
+  /* Joueur actif : bordure épaisse en dégradé, forte lueur, étiquette qui pulse */
+  .local-row { opacity: 0.72; }
+  .local-row.current {
+    opacity: 1;
+    border: 3px solid transparent;
+    background:
+      linear-gradient(rgba(30, 22, 62, 0.96), rgba(30, 22, 62, 0.96)) padding-box,
+      linear-gradient(120deg, var(--accent), var(--accent-2)) border-box;
+    box-shadow: 0 0 38px rgba(139, 92, 255, 0.45), 0 0 70px rgba(255, 61, 154, 0.18);
+  }
+  .local-row.current .lrow-name { font-size: 32px; }
+  .local-row.current .lrow-badge { font-size: 17px; padding: 6px 16px; animation: badge-pulse 1.6s ease-in-out infinite; }
+  @keyframes badge-pulse {
+    0%, 100% { transform: scale(1);    box-shadow: 0 0 0 rgba(255, 61, 154, 0); }
+    50%      { transform: scale(1.08); box-shadow: 0 0 18px rgba(255, 61, 154, 0.6); }
+  }
+  .local-row.eliminated { opacity: 0.35; }
+}
+
+/* ── Scores en haut de l'écran : plus gros ── */
+.score-chip { font-size: 16px; padding: 7px 14px; gap: 8px; }
+.score-chip .dot { width: 11px; height: 11px; }
+.chip-name { max-width: 140px; }
+.chip-score { font-size: 20px; }
+.chip-win { font-size: 14px; }
+.score-chip.me { border-color: var(--accent); }
+@media (min-width: 1000px) {
+  .gh-scores { gap: 10px; }
+  .score-chip { font-size: 20px; padding: 10px 20px; gap: 10px; }
+  .score-chip .dot { width: 14px; height: 14px; }
+  .chip-name { max-width: 220px; }
+  .chip-score { font-size: 28px; }
+  .chip-win { font-size: 18px; }
+}
+
+/* ── Carte gagnée : en VERT (le magenta faisait penser à une mauvaise réponse) ── */
+.tl-card.new-card {
+  border-color: var(--success);
+  border-width: 2px;
+  background: rgba(61, 220, 132, 0.16);
+  animation: card-glow-ok 1.6s ease-in-out 2;
+}
+@keyframes card-glow-ok {
+  0%, 100% { box-shadow: 0 4px 14px rgba(0, 0, 0, 0.30); }
+  50%      { box-shadow: 0 0 24px rgba(61, 220, 132, 0.70); }
+}
+
+/* ── Lignes du temps : barre de défilement horizontale bien visible (souris) ──
+   Sur téléphone, on garde le défilement au doigt sans barre. */
+@media (hover: hover) and (pointer: fine) {
+  .timeline-scroll, .timeline-interactive, .lrow-tl {
+    scrollbar-width: auto;                                        /* barre pleine épaisseur */
+    scrollbar-color: rgba(184, 156, 255, 0.75) rgba(255, 255, 255, 0.07);
+  }
+  /* Navigateurs qui n'appliquent que l'ancienne syntaxe (Safari) */
+  .timeline-scroll::-webkit-scrollbar, .timeline-interactive::-webkit-scrollbar { display: block; height: 14px; }
+  .timeline-scroll::-webkit-scrollbar-track, .timeline-interactive::-webkit-scrollbar-track {
+    background: rgba(255, 255, 255, 0.07); border-radius: 7px;
+  }
+  .timeline-scroll::-webkit-scrollbar-thumb, .timeline-interactive::-webkit-scrollbar-thumb {
+    background: rgba(184, 156, 255, 0.75); border-radius: 7px;
+  }
+}
+
+/* ── Vidéos non jouables ── */
+.lib-warn { color: var(--warning); font-weight: 600; }
+.song-check.st-unplayable { border-left-color: var(--warning); }
+.st-unplayable .sc-badge { background: var(--warning-bg); color: var(--warning); }
+.lib-country { width: 90px !important; flex: 0 0 auto !important; text-transform: uppercase; text-align: center; font-family: var(--font-mono); }
+
+/* ── « Même écran » sur grand écran : zone d'action entre les rangées ──
+   Les joueurs avant le joueur en cours sont au-dessus (#local-rows-top),
+   la zone d'action juste en dessous, puis le joueur en cours. */
+@media (min-width: 1000px) {
+  #screen-game.local .local-rows-top { padding: 14px 0 0; }
+  #screen-game.local .phase {
+    margin: 14px 0;
+    padding: 18px 24px;
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35);
+    scroll-margin-top: 96px;          /* ne pas passer sous l'en-tête collant */
+  }
+  #screen-game.local .local-rows { padding-top: 0; }
+}
+
+/* ── Écrans « Joueurs » (Même écran) et « Salle d'attente » : en grand sur tablette et laptop ── */
+@media (min-width: 760px) {
+  #screen-local-setup { --col: 680px; }
+  #screen-lobby { --col: 680px; }
+  #screen-local-setup .screen-header, #screen-lobby .screen-header { font-size: 18px; }
+  #screen-local-setup .field-label { font-size: 14px; }
+
+  .local-player-row { margin-bottom: 12px; }
+  .local-player-row input { font-size: 22px; padding: 16px 18px; }
+  .btn-remove { font-size: 24px; padding: 0 10px; }
+  #screen-local-setup .btn-secondary { font-size: 18px; padding: 14px 22px !important; }
+  #screen-local-setup .btn-primary, #start-btn { font-size: 22px; padding: 22px; }
+
+  .lc-label { font-size: 14px; }
+  .lc-code { font-size: 76px; letter-spacing: 14px; }
+  .lc-share { font-size: 17px; padding: 12px 22px; }
+  .player-row { padding: 16px 18px; }
+  .pr-dot { width: 14px; height: 14px; }
+  .pr-name { font-size: 22px; }
+  .pr-host { font-size: 13px; }
+  .lobby-waiting { font-size: 18px; }
+}
+
+/* ── Bouton plein écran ── */
+.fs-btn-game {
+  background: var(--surface); color: var(--text);
+  border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+  width: 40px; height: 40px; font-size: 20px; line-height: 1;
+  cursor: pointer; flex-shrink: 0;
+}
+@media (hover: hover) { .fs-btn-game:hover { border-color: var(--accent); color: var(--accent-light); } }
+@media (min-width: 1000px) { .fs-btn-game { width: 48px; height: 48px; font-size: 24px; } }
+/* Inutile quand le navigateur ne le permet pas, ou quand le jeu est ouvert comme application plein écran */
+.no-fullscreen .fs-btn { display: none !important; }
+@media (display-mode: fullscreen) { .fs-btn { display: none !important; } }
