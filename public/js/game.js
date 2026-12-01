@@ -6,12 +6,20 @@ const Game = (() => {
 
   const PLAYER_COLORS = ['#e8ff47','#47ffe8','#ff4778','#ff8c47','#b847ff','#47b8ff'];
 
-  // Code de partie : 4 lettres au hasard (sans I ni O, trop proches de 1 et 0)
-  // → 24^4 = 331 776 codes possibles. app.js vérifie qu'il n'est pas déjà pris.
-  function makeCode() {
-    const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
-    let code = '';
-    for (let i = 0; i < 4; i++) code += letters[Math.floor(Math.random() * letters.length)];
+  // Code de partie facile à retenir : consonnes et voyelles en alternance (ex. BALU, KOMIR).
+  // 4 lettres → 17 × 5 × 17 × 5 = 7 225 codes ; 5 lettres → 122 825.
+  // app.js vérifie qu'il n'est pas déjà pris (et passe à 5 lettres si besoin).
+  const CODE_CONSONANTS = 'BCDFGHJKLMNPRSTVZ';   // sans Q, W, X, Y (moins clairs à l'oral)
+  const CODE_VOWELS = 'AEIOU';
+  const CODE_BLOCKLIST = ['PUTE', 'BITE', 'PEDE', 'NAZI', 'CACA', 'PIPI', 'ZIZI', 'ZOBI', 'CUCU'];
+
+  function makeCode(length = 4) {
+    const pick = s => s[Math.floor(Math.random() * s.length)];
+    let code;
+    do {
+      code = '';
+      for (let i = 0; i < length; i++) code += pick(i % 2 === 0 ? CODE_CONSONANTS : CODE_VOWELS);
+    } while (CODE_BLOCKLIST.some(w => code.includes(w)));
     return code;
   }
 
@@ -22,9 +30,22 @@ const Game = (() => {
   // Build initial game state stored in Firebase
   // hostUid : identifiant Firebase de l'hôte. Les règles de la base n'autorisent
   // à modifier la partie que l'hôte et les membres (members/<uid> = true).
+  // Année de départ (la même pour tous) : tirée parmi les années des chansons de la partie,
+  // en favorisant le milieu. On trie les années et on prend la position donnée par la
+  // moyenne de 3 tirages au hasard (courbe en cloche centrée sur la médiane).
+  function pickAnchorYear(songs, random = Math.random) {
+    const years = (songs || []).map(s => s?.year).filter(y => y > 0).sort((a, b) => a - b);
+    if (!years.length) {
+      // Pas d'années connues : ancien comportement (1979 → année courante − 10)
+      const maxYear = new Date().getFullYear() - 10;
+      return 1979 + Math.floor(random() * (maxYear - 1979 + 1));
+    }
+    const t = (random() + random() + random()) / 3;
+    return years[Math.min(years.length - 1, Math.floor(t * years.length))];
+  }
+
   function createGameState({ hostId, hostUid, hostName, winScore, songs, showInfo, showVideo, listenSec }) {
-    const maxYear = new Date().getFullYear() - 10;
-    const anchorYear = 1979 + Math.floor(Math.random() * (maxYear - 1979 + 1));
+    const anchorYear = pickAnchorYear(songs.slice(0, 80));
     return {
       status: 'lobby',
       hostUid: hostUid || '',
@@ -353,6 +374,48 @@ const Game = (() => {
     return { songs, available: union.length, historyReset };
   }
 
+  // ── Import de corrections d'années (Bibliothèque) ──
+  // Une ligne par chanson : « identifiant ou lien YouTube ; année ; commentaire ».
+  // Séparateurs acceptés : ; , ou tabulation. Un « ? » après l'année = incertain (décoché par défaut).
+  // Lignes vides et lignes commençant par # : ignorées.
+  // Renvoie [{ line, id, year, uncertain, comment, error }]
+  function parseYearCorrections(text) {
+    const maxYear = new Date().getFullYear();
+    return String(text || '').split(/\r?\n/).map((raw, i) => ({ raw: raw.trim(), line: i + 1 }))
+      .filter(l => l.raw && !l.raw.startsWith('#'))
+      .map(({ raw, line }) => {
+        const [first = '', second = '', ...rest] = raw.split(/\s*[;\t,]\s*/);
+        const fromUrl = first.match(/(?:[?&]v=|youtu\.be\/|\/embed\/)([A-Za-z0-9_-]{11})/);
+        const id = fromUrl ? fromUrl[1] : first.trim();
+        const m = second.match(/^(\d{4})\s*(\?)?$/);
+        const item = { line, id, year: m ? +m[1] : 0, uncertain: !!m?.[2], comment: rest.join(', ').trim(), error: '' };
+        if (!/^[A-Za-z0-9_-]{11}$/.test(id)) item.error = 'identifiant de vidéo invalide';
+        else if (!m) item.error = 'année manquante ou invalide';
+        else if (item.year < 1900 || item.year > maxYear) item.error = `année hors limites (1900-${maxYear})`;
+        return item;
+      });
+  }
+
+  // ── Année à vérifier ──
+  // Indices qu'une réédition a été retenue à la place de l'original. Calculé à l'affichage,
+  // à partir des infos déjà dans la banque (aucune requête). Renvoie la raison, ou ''.
+  // Ne s'applique pas aux corrections manuelles ni aux années déjà confirmées (verified).
+  const OTHER_VERSION = /\b(\d+\s*(st|nd|rd|th|e|ème)?\s*anniversary|anniversary|anniversaire|remaster(ed)?|remasteris[ée]e?|symphonic|symphonique|re-?record(ed|ing)?|réenregistr\w*|deluxe|edition|édition|version|fn50|unplugged|acoustic)\b/i;
+  const COMPILATION = /\b(greatest hits|best of|the best|collection|essential|anthology|anthologie|platinum|ultimate|definitive|intégrale|meilleurs succès|plus grands succès)\b/i;
+
+  function yearWarning(e) {
+    if (!e || !e.year || e.source === 'manual' || e.verified) return '';
+    if (e.uploadYear && e.year > e.uploadYear) {
+      return `sortie postérieure à la vidéo (mise en ligne en ${e.uploadYear})`;
+    }
+    if (e.mbKind === 'date approximative') return 'date approximative (aucune sortie précise trouvée)';
+    const release = `${e.mbRelease || ''} ${e.mbMatch || ''}`;
+    const other = release.match(OTHER_VERSION);
+    if (other) return `la sortie retenue semble être une autre version (« ${other[0]} »)`;
+    if (COMPILATION.test(e.mbRelease || '')) return 'la sortie retenue ressemble à une compilation';
+    return '';
+  }
+
   function _isPlayable(e, minYear, maxYear) {
     return !e.excluded && !e.unplayable && e.year >= minYear && e.year <= maxYear;   // unplayable : vidéo non lisible
   }
@@ -386,6 +449,9 @@ const Game = (() => {
     addPlayer,
     getPlayerOrder,
     randomTurnOrder,
+    pickAnchorYear,
+    yearWarning,
+    parseYearCorrections,
     getActiveOrder,
     getCurrentPlayerId,
     getCurrentSong,

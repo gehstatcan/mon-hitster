@@ -20,6 +20,7 @@
         "thumb":   { ".validate": "newData.isString() && newData.val().length <= 500" },
         "excluded": { ".validate": "newData.isBoolean()" },
         "unplayable": { ".validate": "newData.isString() && newData.val().length <= 120" },
+        "verified": { ".validate": "newData.isBoolean()" },
         "playlists": {
           "$playlistId": { ".validate": "newData.val() === true" }
         }

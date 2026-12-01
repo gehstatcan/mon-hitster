@@ -1108,22 +1108,22 @@ input::placeholder { color: var(--text-dim); }
    si les joueurs ne tiennent pas à l'écran.
    ═════════════════════════════════════════════════════════════ */
 @media (min-width: 1000px) {
-  #screen-game.local.active { padding-left: 28px; padding-right: 28px; }
+  #screen-game.shared.active { padding-left: 28px; padding-right: 28px; }
 
   /* Remplacés par les rangées */
-  #screen-game.local #board-prev, #screen-game.local #board-next,
-  #screen-game.local .my-timeline-preview,
-  #screen-game.local #timeline-interactive,
-  #screen-game.local #timeline-result,
-  #screen-game.local .place-instructions { display: none !important; }
+  #screen-game.shared #board-prev, #screen-game.shared #board-next,
+  #screen-game.shared .my-timeline-preview,
+  #screen-game.shared #timeline-interactive,
+  #screen-game.shared #timeline-result,
+  #screen-game.shared .place-instructions { display: none !important; }
 
   /* En-tête */
-  #screen-game.local .game-header { padding: 16px 4px; }
-  #screen-game.local .gh-turn { font-size: 14px; }
-  #screen-game.local .gh-player { font-size: 28px; }
+  #screen-game.shared .game-header { padding: 16px 4px; }
+  #screen-game.shared .gh-turn { font-size: 14px; }
+  #screen-game.shared .gh-player { font-size: 28px; }
 
   /* Bandeau d'action : hauteur fixe */
-  #screen-game.local .phase {
+  #screen-game.shared .phase {
     flex: 0 0 auto;
     height: 340px;
     overflow: hidden;
@@ -1131,43 +1131,43 @@ input::placeholder { color: var(--text-dim); }
   }
 
   /* Attente : avatar + nom, et le bouton à côté */
-  #screen-game.local #phase-wait { flex-direction: row; align-items: center; justify-content: center; gap: 48px; }
-  #screen-game.local .wait-card { flex: 0 0 auto; flex-direction: row; gap: 20px; }
-  #screen-game.local .wait-avatar { width: 96px; height: 96px; font-size: 40px; }
-  #screen-game.local .wait-text { font-size: 34px; font-weight: 700; }
-  #screen-game.local #local-ready-btn { width: 340px !important; margin: 0 !important; padding: 22px; font-size: 22px; }
+  #screen-game.shared #phase-wait { flex-direction: row; align-items: center; justify-content: center; gap: 48px; }
+  #screen-game.shared .wait-card { flex: 0 0 auto; flex-direction: row; gap: 20px; }
+  #screen-game.shared .wait-avatar { width: 96px; height: 96px; font-size: 40px; }
+  #screen-game.shared .wait-text { font-size: 34px; font-weight: 700; }
+  #screen-game.shared #local-ready-btn { width: 340px !important; margin: 0 !important; padding: 22px; font-size: 22px; }
 
   /* Tirage */
-  #screen-game.local #phase-draw { flex-direction: row; align-items: center; justify-content: center; gap: 48px; }
-  #screen-game.local .draw-prompt { font-size: 38px; padding: 0; }
-  #screen-game.local .btn-draw { width: 420px; padding: 34px; font-size: 26px; }
-  #screen-game.local .draw-icon { font-size: 48px; }
+  #screen-game.shared #phase-draw { flex-direction: row; align-items: center; justify-content: center; gap: 48px; }
+  #screen-game.shared .draw-prompt { font-size: 38px; padding: 0; }
+  #screen-game.shared .btn-draw { width: 420px; padding: 34px; font-size: 26px; }
+  #screen-game.shared .draw-icon { font-size: 48px; }
 
   /* Écoute : chanson et minuterie à gauche, vidéo à droite */
-  #screen-game.local #phase-place {
+  #screen-game.shared #phase-place {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     grid-template-areas: "card video" "timer video";
     grid-template-rows: auto 1fr;
   }
-  #screen-game.local .song-card { padding: 20px; }
-  #screen-game.local .sc-thumb { width: 110px; height: 110px; }
-  #screen-game.local .sc-title { font-size: 28px; }
-  #screen-game.local .sc-artist { font-size: 20px; }
-  #screen-game.local .yt-wrap iframe { height: 300px; }
+  #screen-game.shared .song-card { padding: 20px; }
+  #screen-game.shared .sc-thumb { width: 110px; height: 110px; }
+  #screen-game.shared .sc-title { font-size: 28px; }
+  #screen-game.shared .sc-artist { font-size: 20px; }
+  #screen-game.shared .yt-wrap iframe { height: 300px; }
 
   /* Résultat : verdict à gauche, boutons à droite */
-  #screen-game.local #phase-result {
+  #screen-game.shared #phase-result {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 380px;
     grid-template-areas: "banner next" "song correct" "hint hint";
     align-content: start;
     gap: 14px 24px;
   }
-  #screen-game.local .result-banner { grid-area: banner; font-size: 22px; padding: 18px 20px; }
-  #screen-game.local .result-song { grid-area: song; }
-  #screen-game.local #result-next-btn { grid-area: next; width: 100% !important; margin: 0 !important; padding: 20px; font-size: 22px; }
-  #screen-game.local .year-correction-wrap { grid-area: correct; }
-  #screen-game.local .result-next-hint { grid-area: hint; font-size: 18px; }
+  #screen-game.shared .result-banner { grid-area: banner; font-size: 22px; padding: 18px 20px; }
+  #screen-game.shared .result-song { grid-area: song; }
+  #screen-game.shared #result-next-btn { grid-area: next; width: 100% !important; margin: 0 !important; padding: 20px; font-size: 22px; }
+  #screen-game.shared .year-correction-wrap { grid-area: correct; }
+  #screen-game.shared .result-next-hint { grid-area: hint; font-size: 18px; }
 
   /* Rangées des joueurs */
   .local-rows { display: flex; flex-direction: column; gap: 14px; padding: 4px 0 28px; }
@@ -1232,11 +1232,11 @@ input::placeholder { color: var(--text-dim); }
 
 @media (min-width: 1000px) {
   /* Résultat en grand */
-  #screen-game.local .result-song { gap: 22px; padding: 18px 22px; }
-  #screen-game.local .rs-thumb { width: 200px; height: 112px; font-size: 40px; }
-  #screen-game.local .rs-title { font-size: 32px; line-height: 1.15; }
-  #screen-game.local .rs-artist { font-size: 22px; margin-top: 6px; }
-  #screen-game.local .rs-year { font-size: 26px; margin-top: 8px; }
+  #screen-game.shared .result-song { gap: 22px; padding: 18px 22px; }
+  #screen-game.shared .rs-thumb { width: 200px; height: 112px; font-size: 40px; }
+  #screen-game.shared .rs-title { font-size: 32px; line-height: 1.15; }
+  #screen-game.shared .rs-artist { font-size: 22px; margin-top: 6px; }
+  #screen-game.shared .rs-year { font-size: 26px; margin-top: 8px; }
 
   /* Rangées un peu plus hautes pour les pochettes ; même hauteur au placement */
   .lrow-tl { min-height: 210px; }
@@ -1316,8 +1316,8 @@ input::placeholder { color: var(--text-dim); }
    Les joueurs avant le joueur en cours sont au-dessus (#local-rows-top),
    la zone d'action juste en dessous, puis le joueur en cours. */
 @media (min-width: 1000px) {
-  #screen-game.local .local-rows-top { padding: 14px 0 0; }
-  #screen-game.local .phase {
+  #screen-game.shared .local-rows-top { padding: 14px 0 0; }
+  #screen-game.shared .phase {
     margin: 14px 0;
     padding: 18px 24px;
     background: var(--surface);
@@ -1326,7 +1326,7 @@ input::placeholder { color: var(--text-dim); }
     box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35);
     scroll-margin-top: 96px;          /* ne pas passer sous l'en-tête collant */
   }
-  #screen-game.local .local-rows { padding-top: 0; }
+  #screen-game.shared .local-rows { padding-top: 0; }
 }
 
 /* ── Écrans « Joueurs » (Même écran) et « Salle d'attente » : en grand sur tablette et laptop ── */
@@ -1364,3 +1364,52 @@ input::placeholder { color: var(--text-dim); }
 /* Inutile quand le navigateur ne le permet pas, ou quand le jeu est ouvert comme application plein écran */
 .no-fullscreen .fs-btn { display: none !important; }
 @media (display-mode: fullscreen) { .fs-btn { display: none !important; } }
+
+/* Message à la place du lecteur (« La musique joue sur le grand écran ») */
+.yt-note {
+  display: flex; align-items: center; justify-content: center; text-align: center;
+  min-height: 70px; padding: 14px;
+  color: var(--text-muted); font-size: 15px; font-style: italic;
+}
+
+/* Tuiles d'une même année : collées côte à côte */
+.tl-group { display: flex; gap: 4px; flex-shrink: 0; }
+
+/* Année à vérifier (indice de réédition) */
+.song-check.st-checkyear { border-left-color: var(--year); }
+.st-checkyear .sc-badge { background: rgba(255, 209, 102, 0.12); color: var(--year); }
+
+/* ── Import de corrections d'années (Bibliothèque) ── */
+.lib-import {
+  margin: 8px 20px 18px; padding: 12px 16px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+}
+.lib-import summary { cursor: pointer; font-weight: 700; font-size: 15px; color: var(--text); }
+.lib-import textarea {
+  width: 100%; margin: 10px 0; padding: 10px 12px;
+  font-family: var(--font-mono); font-size: 13px; line-height: 1.5;
+  background: var(--bg); color: var(--text);
+  border: 1px solid var(--border-strong); border-radius: var(--radius-sm); resize: vertical;
+}
+.imp-list { display: flex; flex-direction: column; gap: 6px; margin: 12px 0; }
+.imp-row {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 8px 12px; border-radius: var(--radius-sm);
+  background: var(--surface2); font-size: 14px; cursor: pointer;
+}
+.imp-row input { width: 18px; height: 18px; accent-color: var(--accent); flex-shrink: 0; }
+.imp-name { flex: 1 1 260px; min-width: 0; color: var(--text); }
+.imp-comment, .imp-line { color: var(--text-muted); font-size: 13px; }
+.imp-years { font-family: var(--font-mono); color: var(--text-muted); }
+.imp-years b { color: var(--year); }
+.imp-q { color: var(--warning); font-weight: 700; }
+.imp-uncertain { border-left: 3px solid var(--warning); }
+.imp-error { cursor: default; opacity: 0.8; border-left: 3px solid var(--danger); }
+.imp-msg { color: var(--warning); font-size: 13px; }
+.imp-error .imp-msg { color: var(--danger); }
+.imp-apply { width: auto !important; padding: 12px 22px; font-size: 15px; }
+.imp-apply:disabled { opacity: 0.45; cursor: default; }
+
+/* Tuiles collées : même hauteur, contenu centré verticalement
+   (ex. la carte « Départ » à côté d'une tuile avec pochette) */
+.tl-group .tl-card { display: flex; flex-direction: column; justify-content: center; }

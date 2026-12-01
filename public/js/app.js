@@ -29,12 +29,21 @@ const App = (() => {
 
   // Nom du joueur retenu sur l'appareil (pré-rempli dans « Créer » et « Rejoindre »)
   const PLAYER_NAME_KEY = 'hitster_player_name';
+  // Mode de jeu de la dernière partie créée : 'multi' (Chacun son écran) ou 'local' (Même écran)
+  const GAME_MODE_KEY = 'hitster_game_mode';
   // Noms des joueurs de la dernière partie « Même écran » (pré-remplis la fois suivante)
   const LOCAL_PLAYERS_KEY = 'hitster_local_players';
 
-  // « Même écran » sur grand écran : tous les joueurs en rangées fixes (voir _renderLocalRows)
-  function _isLocalWide() {
-    return state.localMode && window.matchMedia('(min-width: 1000px)').matches;
+  // Grand écran (laptop, tablette à l'horizontale), dans les deux modes : tous les joueurs
+  // en rangées fixes, zone d'action au-dessus du joueur en cours (voir _renderLocalRows)
+  function _isBoardWide() {
+    return !!state.gameState && window.matchMedia('(min-width: 1000px)').matches;
+  }
+
+  // « Chacun son écran » : la musique joue toujours sur l'appareil qui a créé la partie
+  // (le grand écran branché au haut-parleur), jamais sur les téléphones.
+  function _isMusicDevice(gs = state.gameState) {
+    return !state.localMode && !!gs?.hostUid && gs.hostUid === getUid();
   }
 
   function _rememberName(name) {
@@ -113,6 +122,14 @@ const App = (() => {
         $('create-btn').textContent = isLocal ? 'Configurer les joueurs →' : 'Créer et inviter ↗';
       });
     });
+
+    // Mode de jeu de la dernière partie créée (« Chacun son écran » ou « Même écran »)
+    const savedMode = localStorage.getItem(GAME_MODE_KEY);
+    const modeRadio = document.querySelector(`input[name="game-mode"][value="${savedMode}"]`);
+    if (modeRadio) {
+      modeRadio.checked = true;
+      modeRadio.dispatchEvent(new Event('change'));   // met à jour l'étiquette et le bouton
+    }
 
     // Check for OAuth token in URL hash
     const token = YouTube.getTokenFromHash();
@@ -235,7 +252,7 @@ const App = (() => {
       else { badge.style.display = 'none'; }
     }
     renderScoreChips(gs);
-    $('screen-game').classList.add('local');
+    $('screen-game').classList.add('shared');
     _renderBoard(gs);          // téléphone : précédent / suivant
     _renderLocalRows(gs);      // grand écran : tous les joueurs, rangées fixes
 
@@ -247,7 +264,7 @@ const App = (() => {
 
   // Grand écran « Même écran » : amène la zone d'action (et le joueur en cours juste dessous) à l'écran
   function _scrollToAction() {
-    if (!_isLocalWide()) return;
+    if (!_isBoardWide()) return;
     const phase = [...document.querySelectorAll('#screen-game .phase')].find(p => p.style.display !== 'none');
     phase?.scrollIntoView({ block: 'start', behavior: 'smooth' });
   }
@@ -414,6 +431,7 @@ const App = (() => {
     const name = $('host-name').value.trim();
     const mode = document.querySelector('input[name="game-mode"]:checked')?.value || 'multi';
     _rememberName(name);
+    localStorage.setItem(GAME_MODE_KEY, mode);
     const settings = {
       winScore: parseInt($('win-val').textContent) || 10,
       showInfo: $('opt-show-info').checked,
@@ -484,7 +502,7 @@ const App = (() => {
   async function _findFreeCode() {
     const { ref, get } = window._fbImports;
     for (let i = 0; i < 10; i++) {
-      const code = Game.makeCode();
+      const code = Game.makeCode(i < 7 ? 4 : 5);   // 4 lettres d'abord, 5 si les codes courts sont pris
       try {
         const snap = await get(ref(getDb(), 'games/' + code));
         if (!snap.exists()) return code;
@@ -568,7 +586,8 @@ const App = (() => {
 
   function onStateUpdate(gs) {
     const currentScreen = document.querySelector('.screen.active')?.id;
-    const inResultPhase = $('phase-result')?.style.display !== 'none';
+    // Mon propre résultat à l'écran (avec « Continuer ») — pas celui d'un autre joueur affiché en spectateur
+    const inResultPhase = $('phase-result')?.style.display !== 'none' && state.ownResult;
 
     if (gs.status === 'lobby' && currentScreen === 'screen-lobby') {
       renderLobby(gs);
@@ -579,11 +598,25 @@ const App = (() => {
       const isMyTurn = Game.getCurrentPlayerId(gs) === state.myId;
       // Pendant que j'écoute et place ma carte, ne pas revenir à « Tirer une carte »
       // (ex. carte suivante après une vidéo non disponible) : juste rafraîchir les scores
-      if (isMyTurn && $('phase-place')?.style.display !== 'none') {
+      if (isMyTurn && state.ownPlace && $('phase-place')?.style.display !== 'none') {
+        // Le grand écran signale que la vidéo de ma carte ne joue pas : carte suivante
+        const mySong = Game.getCurrentSong(state.gameState);
+        if (gs.nowPlaying?.unavailable && mySong && gs.nowPlaying.unavailable === mySong.id) {
+          toast('Vidéo non disponible sur le grand écran : carte suivante', 'error');
+          _skipToNextCard();
+          return;
+        }
         renderScoreChips(gs);
         return;
       }
       if (inResultPhase) {
+        // Grand écran : dès que le joueur suivant tire sa carte, on passe à l'écoute (musique)
+        const np = gs.nowPlaying;
+        if (!isMyTurn && np && np.by !== state.myId && (_isBoardWide() || _isMusicDevice(gs))) {
+          clearTimeout(state.resultTimer);
+          renderGame(gs);
+          return;
+        }
         if (!isMyTurn) {
           clearTimeout(state.resultTimer); // un autre joue, annule le timer
           // Mettre à jour le header sans quitter la phase résultat
@@ -689,19 +722,40 @@ const App = (() => {
 
     renderScoreChips(gs);
 
-    $('screen-game').classList.remove('local');
+    $('screen-game').classList.add('shared');
     _renderBoard(gs);
+    state.ownResult = false;
+    state.ownPlace = false;
+
+    const turnKey = `${gs.turn}:${currentId}`;
+    const newTurn = state.lastTurnKey !== turnKey;
+    state.lastTurnKey = turnKey;
 
     if (!isMyTurn) {
-      showPhase('wait');
-      const initials = (currentPlayer?.name || '?')[0].toUpperCase();
-      $('wait-avatar').textContent = initials;
-      $('wait-avatar').style.borderColor = currentPlayer?.color || 'var(--border-strong)';
-      $('wait-text').textContent = `${currentPlayer?.name || '…'} joue son tour…`;
-      $('wait-tl-label').textContent = 'Ta ligne du temps';
-      renderTimelineScroll($('timeline-mini-wait'), me?.timeline || []);
+      const np = gs.nowPlaying;
+      const lr = gs.lastResult;
+      // Grand écran (ou appareil de l'hôte) : on suit le tour de l'autre joueur en direct
+      const follow = _isBoardWide() || _isMusicDevice(gs);
+      if (follow && np && np.by === currentId) {
+        _showListening(gs, np);
+      } else {
+        _stopListening();
+        if (follow && lr && lr.turn === gs.turn - 1) {
+          _showSpectatorResult(gs, lr);
+        } else {
+          showPhase('wait');
+          const initials = (currentPlayer?.name || '?')[0].toUpperCase();
+          $('wait-avatar').textContent = initials;
+          $('wait-avatar').style.borderColor = currentPlayer?.color || 'var(--border-strong)';
+          $('wait-text').textContent = `${currentPlayer?.name || '…'} joue son tour…`;
+          $('wait-tl-label').textContent = 'Ta ligne du temps';
+          renderTimelineScroll($('timeline-mini-wait'), me?.timeline || []);
+          _renderLocalRows(gs);
+        }
+      }
     } else {
       // My turn — show draw phase
+      _stopListening();
       showPhase('draw');
       $('draw-prompt').textContent = "C'est ton tour !";
       const tl = me?.timeline || [];
@@ -709,7 +763,68 @@ const App = (() => {
       $('tl-count').textContent = earned;
       $('tl-s').textContent = earned > 1 ? 's' : '';
       renderTimelineScroll($('timeline-display'), tl);
+      _renderLocalRows(gs);
     }
+    if (newTurn) _scrollToAction();
+  }
+
+  // ── Grand écran : suivre le tour d'un autre joueur ──────────
+
+  // L'autre joueur écoute : carte de la chanson et minuterie ; musique sur l'appareil de l'hôte.
+  // Rappelé à chaque mise à jour : la musique et la minuterie ne démarrent qu'une fois par carte.
+  function _showListening(gs, np) {
+    const song = gs.songs?.[np.songIndex];
+    if (!song) return;
+    const player = gs.players[np.by];
+    showPhase('place');
+    state.ownPlace = false;  // écoute de spectateur : les mises à jour doivent passer
+    _renderSongCard(gs, song);
+    // Lecture seule : pas de « + » ni de bouton Annuler pour les spectateurs
+    $('timeline-interactive').innerHTML = '';
+    document.querySelector('#phase-place .btn-cancel').style.display = 'none';
+    document.querySelector('#phase-place .place-instructions').textContent =
+      `${player?.name || '…'} écoute et place sa carte…`;
+    _renderLocalRows(gs);
+    const key = `${np.by}:${np.songIndex}:${np.at}`;
+    if (state.listeningKey === key) return;
+    state.listeningKey = key;
+    startListenTimer(gs.listenSec || 90);
+    _startSongAudio(gs, song);
+  }
+
+  function _stopListening() {
+    if (!state.listeningKey) return;
+    state.listeningKey = null;
+    clearListenTimer();
+    _stopVideo();
+  }
+
+  // Résultat du joueur qui vient de jouer (en attendant que le suivant tire sa carte)
+  function _showSpectatorResult(gs, lr) {
+    const player = gs.players[lr.playerId];
+    const next = gs.players[Game.getCurrentPlayerId(gs)];
+    showPhase('result');
+    $('result-next-btn').style.display = 'none';
+    $('year-correction-wrap').style.display = 'none';
+    const banner = $('result-banner');
+    banner.className = 'result-banner ' + (lr.correct ? 'correct' : 'wrong');
+    banner.innerHTML = `${esc(player?.name || '…')} : ${lr.correct ? 'Correct !' : 'Raté !'} ` +
+      `<strong>${esc(lr.title)}</strong>${lr.artist ? ' de ' + esc(lr.artist) : ''} (${lr.year})`;
+    $('result-song').innerHTML = _resultSongHtml(lr);
+    renderTimelineScroll($('timeline-result'), player?.timeline || [], lr.correct ? lr.songId : null);
+    $('result-next-hint').textContent = `C'est maintenant au tour de ${next?.name || '…'}…`;
+    _renderLocalRows(gs, { highlightId: lr.correct ? lr.songId : null });
+  }
+
+  // Pochette, titre, artiste, année (résultat d'un placement)
+  function _resultSongHtml(song) {
+    return `
+      <div class="rs-thumb">${song.thumb ? `<img src="${esc(song.thumb)}" alt="">` : '♪'}</div>
+      <div class="rs-info">
+        <div class="rs-title">${esc(song.title)}</div>
+        <div class="rs-artist">${esc(song.artist || '')}</div>
+        <div class="rs-year">${song.year}</div>
+      </div>`;
   }
 
   // ── « Même écran » sur grand écran : une rangée par joueur, toujours dans le même ordre ──
@@ -719,7 +834,7 @@ const App = (() => {
   function _renderLocalRows(gs, { interactiveSong = null, timelineOf = {}, highlightId = null } = {}) {
     const top = $('local-rows-top');   // joueurs avant le joueur en cours (au-dessus de la zone d'action)
     const el = $('local-rows');        // joueur en cours et suivants (sous la zone d'action)
-    if (!_isLocalWide()) {
+    if (!_isBoardWide()) {
       [top, el].forEach(c => { c.style.display = 'none'; c.innerHTML = ''; });
       return;
     }
@@ -859,6 +974,7 @@ const App = (() => {
       const db = getDb();
       await update(ref(db, 'games/' + state.gameCode), {
         songIndex: (gs.songIndex || 0) + 1,
+        nowPlaying: null,            // le grand écran arrête la musique
       });
     });
     showPhase('draw');
@@ -874,43 +990,64 @@ const App = (() => {
     _recordHistory(song.id);
 
     showPhase('place');
+    state.ownPlace = true;   // c'est MA carte (pas une écoute de spectateur)
+    document.querySelector('#phase-place .btn-cancel').style.display = '';
+    document.querySelector('#phase-place .place-instructions').textContent = 'Place cette chanson dans ta ligne du temps ↓';
     startListenTimer(gs.listenSec || 90);
+    _renderSongCard(gs, song);
 
-    // Appliquer les options définies à la création
-    toggleInfo(gs.showInfo !== false);
-    toggleVideo(gs.showVideo !== false);
-
-    // Song card
-    $('sc-title').textContent = song.title;
-    $('sc-artist').textContent = song.artist || '—';
-    const thumb = $('sc-thumb');
-    if (!gs.showInfo && song.thumb) {
-      thumb.innerHTML = `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:var(--text-dim);font-size:24px;">♪</div>`;
-    } else {
-      thumb.innerHTML = song.thumb
-        ? `<img src="${song.thumb}" onerror="this.style.display='none'" />`
-        : `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:var(--text-dim);font-size:24px;">♪</div>`;
+    // « Chacun son écran » : annoncer la chanson pour que le grand écran la joue et l'affiche
+    if (!state.localMode) {
+      state.listeningKey = null;
+      waitForFirebase(async () => {
+        try {
+          const { ref, update, serverTimestamp } = window._fbImports;
+          await update(ref(getDb(), 'games/' + state.gameCode), {
+            nowPlaying: { songIndex: gs.songIndex || 0, by: state.myId, at: serverTimestamp() },
+          });
+        } catch (e) { console.warn('nowPlaying non enregistré :', e.message); }
+      });
     }
 
     // Render interactive timeline
     const me = gs.players[state.myId];
     renderTimelineInteractive($('timeline-interactive'), me?.timeline || [], song);
     // « Même écran » sur grand écran : les « + » apparaissent dans la rangée du joueur
-    if (_isLocalWide()) {
+    if (_isBoardWide()) {
       _renderLocalRows(gs, { interactiveSong: song });
       _scrollToAction();
     }
 
-    // Lecteur YouTube intégré (pas besoin de clé API)
-    const videoId = song.id;
-    if (videoId) {
+    _startSongAudio(gs, song);
+  }
+
+  // Carte de la chanson (titre masqué si l'option « Afficher titre / artiste » est décochée)
+  function _renderSongCard(gs, song) {
+    toggleInfo(gs.showInfo !== false);
+    toggleVideo(gs.showVideo !== false);
+    $('sc-title').textContent = song.title;
+    $('sc-artist').textContent = song.artist || '—';
+    const note = `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:var(--text-dim);font-size:24px;">♪</div>`;
+    $('sc-thumb').innerHTML = (gs.showInfo && song.thumb)
+      ? `<img src="${esc(song.thumb)}" onerror="this.style.display='none'" />`
+      : note;
+  }
+
+  // Musique : « Même écran » → cet appareil ; « Chacun son écran » → seulement l'appareil de l'hôte
+  function _startSongAudio(gs, song) {
+    const wrap = $('yt-wrap');
+    const note = text => `<div class="yt-note">${text}</div>`;
+    if (!state.localMode && !_isMusicDevice(gs)) {
+      _stopVideo();
+      wrap.innerHTML = note('🔊 La musique joue sur le grand écran');
+      return;
+    }
+    if (song.id) {
       const start = 30;
-      _playVideo(videoId, start, start + (gs.listenSec || 30));
+      _playVideo(song.id, start, start + (gs.listenSec || 30));
     } else {
       _stopVideo();
-      $('yt-wrap').innerHTML = `<div style="display:flex;align-items:center;justify-content:center;height:60px;color:var(--text-dim);font-size:13px;font-style:italic;">
-        Vidéo non disponible — écoute sur YouTube Music 🎵
-      </div>`;
+      wrap.innerHTML = note('Vidéo non disponible — écoute sur YouTube Music 🎵');
     }
   }
 
@@ -958,6 +1095,18 @@ const App = (() => {
     const reason = code === 100 ? 'introuvable ou privée' : 'lecture interdite sur les autres sites';
     toast(`Vidéo non disponible (${reason}) : carte suivante`, 'error');
     if (_admin.isAdmin) _markUnplayable(videoId, `refusée par le lecteur : ${reason}`);
+
+    // « Chacun son écran », tour d'un autre joueur : c'est son téléphone qui tire la carte suivante
+    if (!state.localMode && Game.getCurrentPlayerId(state.gameState) !== state.myId) {
+      _stopListening();
+      waitForFirebase(async () => {
+        try {
+          const { ref, update } = window._fbImports;
+          await update(ref(getDb(), 'games/' + state.gameCode), { 'nowPlaying/unavailable': videoId });
+        } catch (e) { console.warn('Signalement non envoyé :', e.message); }
+      });
+      return;
+    }
     _skipToNextCard();
   }
 
@@ -991,27 +1140,16 @@ const App = (() => {
 
   // ── Timeline renderers ─────────────────────────────────────
 
-  // Regroupe les cartes triées par année (même année → même groupe)
-  function groupByYear(sorted) {
-    const groups = [];
-    let idx = 0;
-    for (const c of sorted) {
-      const last = groups[groups.length - 1];
-      if (last && last.year === c.year) {
-        last.cards.push(c);
-      } else {
-        groups.push({ year: c.year, cards: [c], startIndex: idx });
-      }
-      idx++;
-    }
-    return groups;
-  }
-
-  // Pochette d'un groupe de cartes (même année) : la première trouvée, ou rien
-  function _groupThumb(group, thumbOf) {
-    if (!thumbOf) return '';
-    const url = group.cards.map(c => !c.isAnchor && thumbOf(c.id)).find(Boolean);
-    return url ? `<img class="tl-thumb" src="${esc(url)}" alt="" loading="lazy">` : '';
+  // Une tuile par chanson (deux chansons de la même année = deux tuiles côte à côte)
+  //   highlight : carte à mettre en évidence ; thumbOf : fonction id → URL de pochette, ou null
+  function _cardTile(card, { highlightId = null, thumbOf = null } = {}) {
+    const url = thumbOf && !card.isAnchor ? thumbOf(card.id) : '';
+    return `
+      <div class="tl-card${card.isAnchor ? ' anchor-card' : ''}${highlightId && card.id === highlightId ? ' new-card' : ''}">
+        ${url ? `<img class="tl-thumb" src="${esc(url)}" alt="" loading="lazy">` : ''}
+        <div class="tl-year">${card.year}</div>
+        <div class="tl-title">${card.isAnchor ? 'Départ' : esc(card.title)}</div>
+      </div>`;
   }
 
   // highlightId : identifiant de la carte à mettre en évidence (celle qu'on vient de gagner)
@@ -1019,44 +1157,41 @@ const App = (() => {
   function renderTimelineScroll(container, timeline, highlightId = null, thumbOf = null) {
     const sorted = [...timeline].sort((a, b) => a.year - b.year);
     if (!sorted.length) {
-      container.innerHTML = `<div style="font-size:13px;color:var(--text-dim);padding:8px 0;">Timeline vide</div>`;
+      container.innerHTML = `<div style="font-size:13px;color:var(--text-dim);padding:8px 0;">Ligne du temps vide</div>`;
       return;
     }
-    const groups = groupByYear(sorted);
-    container.innerHTML = groups.map((g, i) => `
-      ${i > 0 ? '<div class="tl-line"></div>' : ''}
-      <div class="tl-card${g.cards[0].isAnchor ? ' anchor-card' : ''}${highlightId && g.cards.some(c => c.id === highlightId) ? ' new-card' : ''}">
-        ${_groupThumb(g, thumbOf)}
-        <div class="tl-year">${g.year}</div>
-        ${g.cards.map(c => `<div class="tl-title">${c.isAnchor ? 'Départ' : esc(c.title)}</div>`).join('')}
-      </div>
-    `).join('');
+    container.innerHTML = _yearGroups(sorted)
+      .map((g, i) => (i > 0 ? '<div class="tl-line"></div>' : '') + _groupHtml(g, { highlightId, thumbOf }))
+      .join('');
   }
 
+  // Cartes triées, regroupées par année : [{ cards, start (position de la 1re carte) }]
+  function _yearGroups(sorted) {
+    const groups = [];
+    sorted.forEach((c, i) => {
+      const last = groups[groups.length - 1];
+      if (last && last.cards[0].year === c.year) last.cards.push(c);
+      else groups.push({ cards: [c], start: i });
+    });
+    return groups;
+  }
+
+  // Tuiles d'une même année collées ensemble (une tuile par chanson, sans « + » entre elles)
+  function _groupHtml(group, opts) {
+    const tiles = group.cards.map(c => _cardTile(c, opts)).join('');
+    return group.cards.length > 1 ? `<div class="tl-group">${tiles}</div>` : tiles;
+  }
+
+  // Placement : un « + » avant la ligne et après chaque groupe d'années.
+  // Le « + » place la carte à la position correspondante de la ligne triée (voir Game.checkPlacement).
+  // Les tuiles d'une même année restent collées, sans « + » entre elles.
   function renderTimelineInteractive(container, timeline, _song, thumbOf = null) {
     const sorted = [...timeline].sort((a, b) => a.year - b.year);
-    let html = '';
-
-    if (sorted.length === 0) {
-      html = `<div class="tl-slot" onclick="App._place(0)">+</div>`;
-    } else {
-      const groups = groupByYear(sorted);
-      html += `<div class="tl-slot" onclick="App._place(0)">+</div>`;
-      groups.forEach(g => {
-        html += `<div class="tl-line"></div>`;
-        html += `<div class="tl-card${g.cards[0].isAnchor ? ' anchor-card' : ''}">`;
-        html += _groupThumb(g, thumbOf);
-        html += `<div class="tl-year">${g.year}</div>`;
-        g.cards.forEach(c => {
-          html += `<div class="tl-title">${c.isAnchor ? 'Départ' : esc(c.title)}</div>`;
-        });
-        html += `</div>`;
-        html += `<div class="tl-line"></div>`;
-        // Le slot après ce groupe pointe après toutes ses cartes
-        html += `<div class="tl-slot" onclick="App._place(${g.startIndex + g.cards.length})">+</div>`;
-      });
-    }
-
+    let html = `<div class="tl-slot" onclick="App._place(0)">+</div>`;
+    _yearGroups(sorted).forEach(g => {
+      html += `<div class="tl-line"></div>` + _groupHtml(g, { thumbOf }) + `<div class="tl-line"></div>`;
+      html += `<div class="tl-slot" onclick="App._place(${g.start + g.cards.length})">+</div>`;
+    });
     container.innerHTML = html;
   }
 
@@ -1095,6 +1230,13 @@ const App = (() => {
       [`players/${state.myId}/score`]: newState.players[state.myId].score,
       [`players/${state.myId}/turnsPlayed`]: newState.players[state.myId].turnsPlayed || 1,
       [`players/${state.myId}/timeline`]: cleanTimeline,
+      // Pour le grand écran : la musique s'arrête et le résultat s'affiche pour tout le monde
+      nowPlaying: null,
+      lastResult: {
+        playerId: state.myId, turn: gs.turn, correct,
+        songId: song.id || '', title: song.title || '', artist: song.artist || '',
+        year: song.year || 0, thumb: song.thumb || '',
+      },
     };
     if (newState.winnerId) fbUpdate.winnerId = newState.winnerId;
 
@@ -1119,6 +1261,8 @@ const App = (() => {
 
   function showResult(gs, song, correct, oldTimeline) {
     state.resultGs = gs;   // état du tour qui vient d'être joué (pour une correction d'année)
+    state.ownResult = true; // mon propre résultat (avec « Continuer »), pas celui d'un autre joueur
+    state.ownPlace = false;  // mon placement est terminé
     _stopVideo();
 
     // Bouton Continuer
@@ -1145,20 +1289,13 @@ const App = (() => {
       banner.innerHTML = `Raté ! ${songDesc}`;
     }
 
-    $('result-song').innerHTML = `
-      <div class="rs-thumb">${song.thumb ? `<img src="${esc(song.thumb)}" alt="">` : '♪'}</div>
-      <div class="rs-info">
-        <div class="rs-title">${esc(song.title)}</div>
-        <div class="rs-artist">${esc(song.artist || '')}</div>
-        <div class="rs-year">${song.year}</div>
-      </div>
-    `;
+    $('result-song').innerHTML = _resultSongHtml(song);
 
     const newTimeline = correct
       ? [...oldTimeline, { id: song.id, title: song.title, artist: song.artist, year: song.year }]
       : oldTimeline;
     renderTimelineScroll($('timeline-result'), newTimeline, correct ? song.id : null);
-    if (_isLocalWide()) {
+    if (_isBoardWide()) {
       _renderLocalRows(gs, { timelineOf: { [state.myId]: newTimeline }, highlightId: correct ? song.id : null });
     }
 
@@ -1284,7 +1421,7 @@ const App = (() => {
       ? [...lp.oldTimeline, { id: correctedSong.id, title: correctedSong.title, artist: correctedSong.artist, year: newYear }]
       : lp.oldTimeline;
     renderTimelineScroll($('timeline-result'), newTimeline, isNowCorrect ? correctedSong.id : null);
-    if (_isLocalWide()) {
+    if (_isBoardWide()) {
       _renderLocalRows(state.resultGs || state.gameState, { timelineOf: { [lp.playerId]: newTimeline }, highlightId: isNowCorrect ? correctedSong.id : null });
     }
 
@@ -1420,6 +1557,7 @@ const App = (() => {
     retry:     'À reprendre (MB indisponible)',
     excluded:  'Exclue des parties',
     unplayable: 'Non jouable',
+    checkyear: 'Année à vérifier',
   };
 
   // ── Fiches de banque ──
@@ -1616,13 +1754,13 @@ const App = (() => {
   }
 
   function _playlistStats(plId) {
-    const st = { total: 0, playable: 0, noYear: 0, excluded: 0, unplayable: 0 };
+    const st = { total: 0, playable: 0, noYear: 0, excluded: 0, unplayable: 0, toCheck: 0 };
     for (const e of Object.values(_libSongs)) {
       if (!e.playlists?.[plId]) continue;
       st.total++;
       if (e.excluded) st.excluded++;
       else if (e.unplayable) st.unplayable++;
-      else if (e.year) st.playable++;
+      else if (e.year) { st.playable++; if (Game.yearWarning(e)) st.toCheck++; }
       else st.noYear++;
     }
     return st;
@@ -1639,6 +1777,7 @@ const App = (() => {
     return `<div class="sc-line">${p.songCount || 0} chansons sur YouTube · <b>${st.playable} jouables</b>` +
       `${st.noYear ? ` · ${st.noYear} sans année` : ''}${st.excluded ? ` · ${st.excluded} exclues` : ''}` +
       `${st.unplayable ? ` · <span class="lib-warn">⚠ ${st.unplayable} non jouable${st.unplayable > 1 ? 's' : ''}</span>` : ''}` +
+      `${st.toCheck ? ` · <span class="lib-warn">⚠ ${st.toCheck} année${st.toCheck > 1 ? 's' : ''} à vérifier</span>` : ''}` +
       `${toProcess ? ` · ${toProcess} à traiter` : ''}</div>
       <div class="sc-line"><span class="k">Dernière synchro :</span> ${synced}</div>`;
   }
@@ -1871,10 +2010,20 @@ const App = (() => {
     $('songs-title').textContent = _libPlaylists[plId]?.name || 'Chansons';
     _checkRows = Object.entries(_libSongs)
       .filter(([, e]) => e.playlists?.[plId])
-      .sort(([, a], [, b]) => (a.title || '').localeCompare(b.title || ''))
+      .sort(([, a], [, b]) => _songOrder(a, b))
       .map(([id, entry], i) => ({ n: i + 1, id, entry }));
     go('songs');
     renderSongChecks();
+  }
+
+  // Ordre des chansons d'une liste : chronologique, puis artiste, puis titre.
+  // Les chansons sans année vont à la fin.
+  function _songOrder(a, b) {
+    const ya = a.year || 9999, yb = b.year || 9999;
+    if (ya !== yb) return ya - yb;
+    const da = Game.displayInfo(a), db = Game.displayInfo(b);
+    return da.artist.localeCompare(db.artist, 'fr', { sensitivity: 'base' })
+        || da.title.localeCompare(db.title, 'fr', { sensitivity: 'base' });
   }
 
   function closePlaylistSongs() {
@@ -1889,6 +2038,7 @@ const App = (() => {
     if (row.entry.excluded) return 'excluded';
     if (row.entry.unplayable) return 'unplayable';
     if (row.entry.source === 'manual') return 'manual';
+    if (row.entry.status === 'ok' && Game.yearWarning(row.entry)) return 'checkyear';
     return row.entry.status;  // ok | notfound | retry
   }
 
@@ -1950,6 +2100,93 @@ const App = (() => {
     }
   }
 
+  // ── Import de corrections d'années ──
+  // 1. « Analyser » : aperçu ligne par ligne (année actuelle → nouvelle année), rien n'est écrit.
+  // 2. « Appliquer » : les lignes cochées deviennent des corrections manuelles dans la banque.
+  let _importItems = [];
+
+  function previewImport() {
+    if (!_admin.isAdmin) return;
+    _importItems = Game.parseYearCorrections($('lib-import-text').value).map(item => {
+      const e = _libSongs[item.id];
+      if (!item.error && !e) item.error = 'chanson absente de la banque';
+      return { ...item, entry: e || null };
+    });
+    _renderImportPreview();
+  }
+
+  function _renderImportPreview() {
+    const box = $('lib-import-preview');
+    if (!_importItems.length) { box.innerHTML = '<p class="lib-hint">Aucune ligne à importer.</p>'; return; }
+    const rows = _importItems.map((it, i) => {
+      const info = it.entry ? Game.displayInfo(it.entry) : null;
+      const name = info ? `${esc(info.title)} — ${esc(info.artist)}` : esc(it.comment || it.id);
+      if (it.error) {
+        return `<div class="imp-row imp-error"><span class="imp-line">L. ${it.line}</span>
+          <span class="imp-name">${name}</span><span class="imp-msg">⚠ ${esc(it.error)}</span></div>`;
+      }
+      const current = it.entry.year || '—';
+      const same = it.entry.year === it.year && it.entry.source === 'manual';
+      return `<label class="imp-row${it.uncertain ? ' imp-uncertain' : ''}">
+          <input type="checkbox" class="imp-check" data-i="${i}" ${it.uncertain || same ? '' : 'checked'} onchange="App.updateImportCount()" />
+          <span class="imp-name">${name}${it.comment && info ? `<span class="imp-comment"> · ${esc(it.comment)}</span>` : ''}</span>
+          <span class="imp-years">${current} → <b>${it.year}</b>${it.uncertain ? ' <span class="imp-q">?</span>' : ''}</span>
+          ${same ? '<span class="imp-msg">déjà corrigée</span>' : ''}
+        </label>`;
+    }).join('');
+    box.innerHTML = `<div class="imp-list">${rows}</div>
+      <button class="btn-primary imp-apply" id="lib-import-apply" onclick="App.applyImport()"></button>`;
+    updateImportCount();
+  }
+
+  function updateImportCount() {
+    const n = document.querySelectorAll('.imp-check:checked').length;
+    const btn = $('lib-import-apply');
+    if (!btn) return;
+    btn.textContent = n ? `Appliquer ${n} correction${n > 1 ? 's' : ''}` : 'Coche au moins une ligne';
+    btn.disabled = !n;
+  }
+
+  async function applyImport() {
+    if (!_admin.isAdmin) return;
+    const chosen = [...document.querySelectorAll('.imp-check:checked')].map(c => _importItems[+c.dataset.i]);
+    let done = 0;
+    for (const it of chosen) {
+      const prev = _libSongs[it.id];
+      if (!prev) continue;
+      try {
+        const entry = _manualEntry(_songFromEntry(prev), prev, it.year);
+        await _saveEntry(it.id, entry);
+        _libSongs[it.id] = entry;
+        done++;
+      } catch (e) {
+        console.error('Correction refusée :', it.id, e);
+      }
+    }
+    toast(`${done} correction${done > 1 ? 's' : ''} enregistrée${done > 1 ? 's' : ''}` +
+      (done < chosen.length ? ` (${chosen.length - done} refusée${chosen.length - done > 1 ? 's' : ''})` : ''),
+      done < chosen.length ? 'error' : 'info');
+    $('lib-import-text').value = '';
+    $('lib-import-preview').innerHTML = '';
+    _importItems = [];
+    renderLibrary();
+  }
+
+  // « ✓ C'est correct » : l'année signalée est bonne, on retire le badge (verified)
+  async function confirmYear(n) {
+    if (!_admin.isAdmin) return;
+    const row = _checkRows.find(r => r.n === n);
+    if (!row) return;
+    try {
+      await _multiUpdate({ [`songs/${row.id}/verified`]: true });
+      row.entry = _libSongs[row.id];
+      _updateCheckRow(row);
+    } catch (e) {
+      console.error('Confirmation refusée :', e);
+      toast('Modification refusée', 'error');
+    }
+  }
+
   async function toggleExclude(n) {
     if (!_admin.isAdmin) return;
     const row = _checkRows.find(r => r.n === n);
@@ -1988,6 +2225,7 @@ const App = (() => {
       ? `<div class="sc-correct">
            <input type="number" id="sc-year-${row.n}" min="1900" max="${new Date().getFullYear()}" placeholder="Année" value="${e.source === 'manual' ? e.year : ''}" />
            <button class="btn-secondary songs-small" onclick="App.saveManualYear(${row.n})">Corriger</button>
+           ${status === 'checkyear' ? `<button class="btn-secondary songs-small" onclick="App.confirmYear(${row.n})">✓ C'est correct</button>` : ''}
            <button class="btn-secondary songs-small" onclick="App.toggleExclude(${row.n})">${e.excluded ? '↩ Réintégrer' : '🚫 Exclure'}</button>
          </div>`
       : '';
@@ -2003,7 +2241,10 @@ const App = (() => {
         <div class="sc-years">
           <span>Mise en ligne : ${e.uploadYear || '—'}</span>
           <span class="sc-final">Année banque : ${e.year || '—'}</span>
-          <span class="sc-badge">${status === 'unplayable' ? '⚠ Non jouable : ' + esc(e.unplayable) : (CHECK_LABELS[status] || status)}</span>
+          <span class="sc-badge">${
+            status === 'unplayable' ? '⚠ Non jouable : ' + esc(e.unplayable)
+            : status === 'checkyear' ? '⚠ Année à vérifier : ' + esc(Game.yearWarning(e))
+            : (CHECK_LABELS[status] || status)}</span>
         </div>
         ${actions}
       </div>`;
@@ -2041,7 +2282,8 @@ const App = (() => {
       `<b>${_checkRows.length}</b> chansons dans la banque pour cette liste<br>` +
       `✅ ${count('ok')} OK · 🟣 ${count('manual')} corrections · 🟠 ${count('notfound')} introuvables · ` +
       `🔴 ${count('retry')} à reprendre · 🚫 ${count('excluded')} exclues` +
-      (count('unplayable') ? ` · ⚠ ${count('unplayable')} non jouables (à remplacer dans la liste YouTube)` : '');
+      (count('unplayable') ? ` · ⚠ ${count('unplayable')} non jouables (à remplacer dans la liste YouTube)` : '') +
+      (count('checkyear') ? ` · ⚠ ${count('checkyear')} années à vérifier` : '');
     $('songs-admin').innerHTML = _admin.isAdmin
       ? `<button class="btn-secondary songs-small" onclick="App.retryFailedSongs()"${retry ? '' : ' disabled'}>Reprendre les échecs (${retry})</button>
          <button class="btn-secondary songs-small" onclick="App.retryNotFoundSongs()"${notFound ? '' : ' disabled'}>Relancer les introuvables (${notFound})</button>`
@@ -2127,6 +2369,7 @@ const App = (() => {
     openLibrary, addLibraryPlaylist, syncLibraryPlaylist, renameLibraryPlaylist, deleteLibraryPlaylist,
     saveLibraryRename, cancelLibraryRename, clearHistory, toggleFullscreen, saveLibraryCountry,
     openPlaylistSongs, closePlaylistSongs, renderSongChecks, copySongChecks,
-    retryFailedSongs, retryNotFoundSongs, saveManualYear, toggleExclude,
+    retryFailedSongs, retryNotFoundSongs, saveManualYear, toggleExclude, confirmYear,
+    previewImport, updateImportCount, applyImport,
   };
 })();

@@ -70,6 +70,12 @@ Accueil → **🔑 Connexion admin** → **📚 Bibliothèque**.
 - **Effacer l'historique des parties**.
 - **Pays des joueurs** (CA par défaut) : sert à repérer les vidéos bloquées dans ce pays.
 
+**Années à vérifier.** Dans l'écran Chansons, un badge « ⚠ Année à vérifier » signale les années
+probablement prises sur une réédition : sortie postérieure à la mise en ligne de la vidéo, date approximative,
+sortie retenue qui mentionne une autre version (« 50th Anniversary », « Remaster », « Symphonic »…) ou qui
+ressemble à une compilation. Corriger l'année, ou cliquer sur « ✓ C'est correct », retire le badge.
+Les rééditions sans aucun indice (ex. un vieux classique daté d'un single des années 70) restent invisibles.
+
 **Vidéos non jouables.** À chaque synchronisation, chaque vidéo est vérifiée : privée ou supprimée,
 intégration interdite, bloquée dans le pays des joueurs, ou réservée aux adultes. Ces chansons sont marquées
 « ⚠ Non jouable » (avec la raison), comptées à part et écartées des parties ; il suffit de les remplacer
@@ -104,9 +110,15 @@ l'administrateur, marque la chanson « non jouable ». Une vidéo dont le son a 
 Aucune clé API n'est nécessaire pour jouer.
 
 ### Rejoindre (mode multijoueur)
-L'hôte partage le **code** (4 lettres, ex. KMTR) ou le lien de la partie.
+L'hôte partage le **code** (consonnes et voyelles en alternance, ex. BALU) ou le lien de la partie.
 Les autres joueurs choisissent **Rejoindre avec un code**.
 L'hôte appuie sur **Lancer la partie** quand tout le monde est là.
+
+**Le grand écran.** En mode « Chacun son écran », l'appareil qui crée la partie (laptop ou tablette
+branché au haut-parleur) **joue toute la musique**, y compris pendant les tours des autres ; les téléphones
+restent silencieux (« La musique joue sur le grand écran »). Tout grand écran affiche les rangées de tous
+les joueurs, comme en « Même écran », et suit chaque tour en direct : la carte de la chanson pendant l'écoute,
+puis le résultat (« Correct ! » ou « Raté ! », pochette, titre, artiste, année).
 
 ### Un tour
 1. Le joueur actif appuie sur **Tirer une carte** et écoute l'extrait.
