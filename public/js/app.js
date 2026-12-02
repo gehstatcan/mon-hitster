@@ -1703,7 +1703,18 @@ const App = (() => {
     go('library');
     const saved = localStorage.getItem('hitster_apikey') || '';
     if (isValidApiKey(saved) && !$('lib-api-key').value) $('lib-api-key').value = saved;
+    // Réglages repliés quand la clé est déjà là ; ouverts s'il faut la saisir
+    _showLibrarySettings(!isValidApiKey($('lib-api-key').value.trim()));
     await _reloadLibrary();
+  }
+
+  function _showLibrarySettings(show) {
+    $('lib-settings').style.display = show ? '' : 'none';
+    document.querySelector('.lib-settings-btn')?.classList.toggle('active', show);
+  }
+
+  function toggleLibrarySettings() {
+    _showLibrarySettings($('lib-settings').style.display === 'none');
   }
 
   async function _reloadLibrary() {
@@ -1743,7 +1754,12 @@ const App = (() => {
 
   function _libApiKey() {
     const key = $('lib-api-key').value.trim();
-    if (!isValidApiKey(key)) { toast(API_KEY_ERROR, 'error'); return null; }
+    if (!isValidApiKey(key)) {
+      toast(API_KEY_ERROR, 'error');
+      _showLibrarySettings(true);
+      $('lib-api-key').focus();
+      return null;
+    }
     localStorage.setItem('hitster_apikey', key);
     return key;
   }
@@ -1774,13 +1790,23 @@ const App = (() => {
       ? new Date(p.syncedAt).toLocaleDateString('fr-CA', { day: 'numeric', month: 'short', year: 'numeric' })
       : 'jamais';
     const toProcess = Math.max(0, (p.songCount || 0) - st.total);
-    return `<div class="sc-line">${p.songCount || 0} chansons sur YouTube · <b>${st.playable} jouables</b>` +
-      `${st.noYear ? ` · ${st.noYear} sans année` : ''}${st.excluded ? ` · ${st.excluded} exclues` : ''}` +
-      `${st.unplayable ? ` · <span class="lib-warn">⚠ ${st.unplayable} non jouable${st.unplayable > 1 ? 's' : ''}</span>` : ''}` +
-      `${st.toCheck ? ` · <span class="lib-warn">⚠ ${st.toCheck} année${st.toCheck > 1 ? 's' : ''} à vérifier</span>` : ''}` +
-      `${toProcess ? ` · ${toProcess} à traiter` : ''}</div>
-      <div class="sc-line"><span class="k">Dernière synchro :</span> ${synced}</div>`;
+    const plural = (n, one, many) => `${n} ${n > 1 ? many : one}`;
+    // Pastilles : orange = à régler, gris = pour info. Un clic ouvre les chansons filtrées sur les problèmes.
+    const chip = (cls, text) => `<button class="lib-chip ${cls}" onclick="App.openPlaylistSongs('${id}', true)">${text}</button>`;
+    const chips = [
+      st.toCheck && chip('warn', '⚠ ' + plural(st.toCheck, 'année à vérifier', 'années à vérifier')),
+      st.unplayable && chip('warn', '⚠ ' + plural(st.unplayable, 'non jouable', 'non jouables')),
+      st.noYear && chip('info', plural(st.noYear, 'sans année', 'sans année')),
+      st.excluded && chip('info', plural(st.excluded, 'exclue', 'exclues')),
+      toProcess && `<span class="lib-chip info">${plural(toProcess, 'à traiter', 'à traiter')}</span>`,
+    ].filter(Boolean);
+    return `
+      <div class="lib-big"><span class="lib-big-n">${st.playable}</span>
+        <span class="lib-big-label">jouable${st.playable > 1 ? 's' : ''} <span class="lib-of">sur ${p.songCount || 0}</span></span></div>
+      <div class="lib-chips">${chips.length ? chips.join('') : '<span class="lib-chip ok">✓ Tout est en ordre</span>'}</div>
+      <div class="lib-synced">Dernière synchro : ${synced}</div>`;
   }
+
 
   function _updateLibraryStats(id) {
     const el = $('lib-stats-' + id);
@@ -1798,20 +1824,22 @@ const App = (() => {
       const p = _libPlaylists[id];
       return `
         <div class="lib-card">
-          <div class="lib-name">${esc(p.name)}</div>
+          <div class="lib-card-head">
+            <div class="lib-name">${esc(p.name)}</div>
+            <button class="lib-icon" title="Renommer" onclick="App.renameLibraryPlaylist('${id}')">✎</button>
+            <button class="lib-icon" title="Supprimer" onclick="App.deleteLibraryPlaylist('${id}')">🗑</button>
+          </div>
           <div class="lib-rename" id="lib-rename-${id}" style="display:none;">
             <input type="text" id="lib-rename-input-${id}" maxlength="100" value="${esc(p.name)}"
               onkeydown="if(event.key==='Enter')App.saveLibraryRename('${id}');if(event.key==='Escape')App.cancelLibraryRename('${id}')" />
             <button class="btn-secondary songs-small" onclick="App.saveLibraryRename('${id}')">OK</button>
             <button class="btn-secondary songs-small" onclick="App.cancelLibraryRename('${id}')">Annuler</button>
           </div>
-          ${p.ytName && p.ytName !== p.name ? `<div class="sc-line"><span class="k">Sur YouTube :</span> ${esc(p.ytName)}</div>` : ''}
+          ${p.ytName && p.ytName !== p.name ? `<div class="lib-ytname">Sur YouTube : ${esc(p.ytName)}</div>` : ''}
           <div id="lib-stats-${id}">${_libStatsHtml(id)}</div>
           <div class="lib-actions">
-            <button class="btn-secondary songs-small" onclick="App.openPlaylistSongs('${id}')">Chansons</button>
-            <button class="btn-secondary songs-small" onclick="App.syncLibraryPlaylist('${id}')">Synchroniser</button>
-            <button class="btn-secondary songs-small" onclick="App.renameLibraryPlaylist('${id}')">Renommer</button>
-            <button class="btn-secondary songs-small" onclick="App.deleteLibraryPlaylist('${id}')">Supprimer</button>
+            <button class="btn-primary lib-main-btn" onclick="App.openPlaylistSongs('${id}')">Chansons</button>
+            <button class="btn-secondary lib-main-btn" onclick="App.syncLibraryPlaylist('${id}')">Synchroniser</button>
           </div>
         </div>`;
     }).join('');
@@ -2005,8 +2033,9 @@ const App = (() => {
 
   // ── Écran des chansons d'une liste ──
 
-  function openPlaylistSongs(plId) {
+  function openPlaylistSongs(plId, onlyIssues = false) {
     _openPlaylistId = plId;
+    $('songs-only-issues').checked = !!onlyIssues;
     $('songs-title').textContent = _libPlaylists[plId]?.name || 'Chansons';
     _checkRows = Object.entries(_libSongs)
       .filter(([, e]) => e.playlists?.[plId])
@@ -2367,7 +2396,7 @@ const App = (() => {
     toggleInfo, toggleVideo,
     adminSignIn, adminSignOut, copyUid,
     openLibrary, addLibraryPlaylist, syncLibraryPlaylist, renameLibraryPlaylist, deleteLibraryPlaylist,
-    saveLibraryRename, cancelLibraryRename, clearHistory, toggleFullscreen, saveLibraryCountry,
+    saveLibraryRename, cancelLibraryRename, clearHistory, toggleFullscreen, saveLibraryCountry, toggleLibrarySettings,
     openPlaylistSongs, closePlaylistSongs, renderSongChecks, copySongChecks,
     retryFailedSongs, retryNotFoundSongs, saveManualYear, toggleExclude, confirmYear,
     previewImport, updateImportCount, applyImport,

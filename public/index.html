@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
   <!-- VERSION : augmenter ?v= à chaque déploiement pour forcer le rechargement des fichiers -->
-  <link rel="stylesheet" href="css/style.css?v=2026113027" />
+  <link rel="stylesheet" href="css/style.css?v=2026113029" />
 </head>
 <body>
   <div id="app">
@@ -38,22 +38,29 @@
       <div class="screen-header">
         <button class="back-btn" onclick="App.go('home')">←</button>
         <span>📚 Bibliothèque</span>
+        <button class="btn-secondary songs-small lib-settings-btn" onclick="App.toggleLibrarySettings()">⚙ Réglages</button>
       </div>
-      <div class="form-section">
-        <label class="field-label">Clé API YouTube Data v3</label>
-        <input type="password" id="lib-api-key" placeholder="AIzaSy..." autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore data-form-type="other" style="font-family:'DM Mono',monospace;font-size:13px;" />
-        <label class="field-label" style="margin-top:16px;" for="lib-country">Pays des joueurs</label>
-        <div class="lib-add">
-          <input type="text" id="lib-country" class="lib-country" maxlength="2" placeholder="CA" autocomplete="off" />
-          <button class="btn-secondary songs-small" onclick="App.saveLibraryCountry()">Enregistrer</button>
+
+      <!-- Réglages : fermés par défaut quand la clé est enregistrée (App.openLibrary) -->
+      <div id="lib-settings" class="lib-settings" style="display:none;">
+        <div class="lib-setting">
+          <label class="field-label" for="lib-api-key">Clé API YouTube Data v3</label>
+          <input type="password" id="lib-api-key" placeholder="AIzaSy..." autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore data-form-type="other" />
+          <p class="lib-hint">Sert seulement à lire tes listes YouTube lors des synchronisations.</p>
         </div>
-        <p class="lib-hint">Code à 2 lettres (CA, FR, US…). Les vidéos bloquées dans ce pays sont marquées « non jouables » à la prochaine synchronisation et ne sortent pas en partie.</p>
-        <label class="field-label" style="margin-top:16px;">Ajouter une liste de lecture</label>
-        <div class="lib-add">
-          <input type="text" id="lib-add-url" placeholder="https://music.youtube.com/playlist?list=PL…" />
-          <button class="btn-secondary songs-small" onclick="App.addLibraryPlaylist()">Ajouter</button>
+        <div class="lib-setting">
+          <label class="field-label" for="lib-country">Pays des joueurs</label>
+          <div class="lib-add">
+            <input type="text" id="lib-country" class="lib-country" maxlength="2" placeholder="CA" autocomplete="off" />
+            <button class="btn-secondary songs-small" onclick="App.saveLibraryCountry()">Enregistrer</button>
+          </div>
+          <p class="lib-hint">Code à 2 lettres (CA, FR…). Les vidéos bloquées dans ce pays ne sortent pas en partie.</p>
         </div>
-        <p class="lib-hint">Liste publique ou non répertoriée. Elle est synchronisée tout de suite : chansons, puis années (une recherche toutes les 2 s).</p>
+      </div>
+
+      <div class="lib-add lib-add-main">
+        <input type="text" id="lib-add-url" placeholder="Coller le lien d'une liste YouTube (publique ou non répertoriée)…" />
+        <button class="btn-primary lib-add-btn" onclick="App.addLibraryPlaylist()">Ajouter</button>
       </div>
       <div id="lib-loading" class="loading-block" style="display:none;">
         <div class="spinner"></div>
@@ -344,9 +351,9 @@
     window._fbImports = { initializeApp, getDatabase, ref, set, get, update, onValue, push, serverTimestamp,
                           getAuth, signInAnonymously, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signOut };
   </script>
-  <script src="js/firebase-config.js?v=2026113027"></script>
-  <script src="js/youtube.js?v=2026113027"></script>
-  <script src="js/game.js?v=2026113027"></script>
-  <script src="js/app.js?v=2026113027"></script>
+  <script src="js/firebase-config.js?v=2026113029"></script>
+  <script src="js/youtube.js?v=2026113029"></script>
+  <script src="js/game.js?v=2026113029"></script>
+  <script src="js/app.js?v=2026113029"></script>
 </body>
 </html>

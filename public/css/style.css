@@ -1413,3 +1413,70 @@ input::placeholder { color: var(--text-dim); }
 /* Tuiles collées : même hauteur, contenu centré verticalement
    (ex. la carte « Départ » à côté d'une tuile avec pochette) */
 .tl-group .tl-card { display: flex; flex-direction: column; justify-content: center; }
+
+/* ═════════════════════════════════════════════════════════════
+   BIBLIOTHÈQUE : écran de gestion plus lisible
+   ═════════════════════════════════════════════════════════════ */
+.lib-settings-btn { margin-left: auto; }
+.lib-settings-btn.active { border-color: var(--accent); color: var(--accent-light); }
+
+/* Réglages (repliés par défaut) */
+.lib-settings {
+  margin: 14px 20px 0; padding: 16px 18px;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px 24px;
+  background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius);
+}
+.lib-setting .lib-hint { margin-top: 6px; }
+
+/* Ajouter une liste : une seule ligne bien visible */
+.lib-add-main { margin: 16px 20px 6px; gap: 10px; }
+.lib-add-main input { font-size: 16px; padding: 14px 16px; }
+.lib-add-btn { width: auto !important; padding: 14px 26px; font-size: 16px; flex-shrink: 0; }
+
+/* Cartes de liste */
+.lib-card { padding: 18px 20px 16px; gap: 10px; font-size: 15px; }
+.lib-card-head { display: flex; align-items: flex-start; gap: 6px; }
+.lib-card .lib-name { flex: 1; font-size: 20px; font-weight: 800; line-height: 1.25; }
+.lib-ytname { font-size: 13px; color: var(--text-muted); margin-top: -4px; }
+.lib-icon {
+  background: none; border: 1px solid transparent; border-radius: var(--radius-sm);
+  color: var(--text-muted); font-size: 17px; width: 36px; height: 36px; cursor: pointer; flex-shrink: 0;
+}
+@media (hover: hover) { .lib-icon:hover { border-color: var(--border-strong); color: var(--text); background: var(--surface2); } }
+
+.lib-big { display: flex; align-items: baseline; gap: 10px; }
+.lib-big-n { font-size: 40px; font-weight: 800; line-height: 1; color: var(--text); font-family: var(--font-display); }
+.lib-big-label { font-size: 16px; color: var(--text-muted); }
+.lib-of { color: var(--text-dim); }
+
+.lib-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.lib-chip {
+  font-family: var(--font-display); font-size: 13px; font-weight: 700;
+  padding: 5px 12px; border-radius: 999px; border: 1px solid transparent; cursor: pointer;
+}
+span.lib-chip { cursor: default; }
+.lib-chip.warn { background: var(--warning-bg); color: var(--warning); border-color: rgba(255, 181, 71, 0.35); }
+.lib-chip.info { background: var(--surface2); color: var(--text-muted); }
+.lib-chip.ok   { background: var(--success-bg); color: var(--success); }
+@media (hover: hover) { button.lib-chip:hover { filter: brightness(1.2); } }
+
+.lib-synced { font-size: 13px; color: var(--text-dim); }
+.lib-card .lib-actions { margin-top: 4px; gap: 8px; }
+.lib-main-btn { flex: 1; width: auto; padding: 11px 14px; font-size: 15px; }
+
+/* Bibliothèque : champ « Ajouter » et cartes de liste plus visibles */
+.lib-add-main input {
+  background: var(--surface2);
+  border: 2px solid rgba(184, 156, 255, 0.55);
+  box-shadow: 0 0 0 4px var(--accent-dim);
+}
+.lib-add-main input::placeholder { color: var(--text-muted); }
+.lib-add-main input:focus { border-color: var(--accent-light); box-shadow: 0 0 0 4px rgba(139, 92, 255, 0.30); }
+
+.lib-card {
+  border: 2px solid rgba(184, 156, 255, 0.32);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.35);
+}
+@media (hover: hover) {
+  .lib-card:hover { border-color: rgba(184, 156, 255, 0.6); }
+}
