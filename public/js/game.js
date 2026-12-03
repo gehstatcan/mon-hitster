@@ -5,6 +5,8 @@
 const Game = (() => {
 
   const PLAYER_COLORS = ['#e8ff47','#47ffe8','#ff4778','#ff8c47','#b847ff','#47b8ff'];
+  // Plus vieille année acceptée dans la banque (musique classique : année de composition)
+  const MIN_YEAR = 1500;
 
   // Code de partie facile à retenir : consonnes et voyelles en alternance (ex. BALU, KOMIR).
   // 4 lettres → 17 × 5 × 17 × 5 = 7 225 codes ; 5 lettres → 122 825.
@@ -79,26 +81,26 @@ const Game = (() => {
     };
   }
 
+  // Bingo (state.mode === 'bingo') : pas de ligne du temps ; la grille est donnée au lancement.
+  // Une partie de bingo peut n'avoir encore aucun joueur (l'écran de gestion n'en est pas un).
   function addPlayer(state, playerId, name, uid) {
-    const count = Object.keys(state.players).length;
-    return {
-      ...state,
-      players: {
-        ...state.players,
-        [playerId]: {
-          id: playerId,
-          uid: uid || '',
-          name,
-          color: PLAYER_COLORS[count % PLAYER_COLORS.length],
-          score: 0,
-          turnsPlayed: 0,
-          timeline: [{ year: state.anchorYear, isAnchor: true }],
-          joinedAt: Date.now(),
-          isHost: false,
-          eliminated: false,
-        }
-      }
+    const players = state.players || {};
+    const count = Object.keys(players).length;
+    const player = {
+      id: playerId,
+      uid: uid || '',
+      name,
+      color: PLAYER_COLORS[count % PLAYER_COLORS.length],
+      score: 0,
+      joinedAt: Date.now(),
+      isHost: false,
+      eliminated: false,
     };
+    if (state.mode !== 'bingo') {
+      player.turnsPlayed = 0;
+      player.timeline = [{ year: state.anchorYear, isAnchor: true }];
+    }
+    return { ...state, players: { ...players, [playerId]: player } };
   }
 
   // Ordre de jeu : le rang tiré au sort au lancement (order), sinon l'ordre d'arrivée
@@ -271,7 +273,11 @@ const Game = (() => {
       const part = title.split(/\s+\/\s+/).find(p => _norm(p) === _norm(q.title));
       title = part || q.title;
     }
-    return { title, artist: mb?.artist || q?.artist || entry.artist || '' };
+    // Titre et artiste corrigés à la main (import) : ils passent avant tout le reste
+    return {
+      title: entry.fixTitle || title,
+      artist: entry.fixArtist || mb?.artist || q?.artist || entry.artist || '',
+    };
   }
 
   // Chance d'être tirée selon l'historique (1 = normale)
@@ -375,10 +381,13 @@ const Game = (() => {
   }
 
   // ── Import de corrections d'années (Bibliothèque) ──
-  // Une ligne par chanson : « identifiant ou lien YouTube ; année ; commentaire ».
+  // Deux formes de ligne :
+  //   « identifiant ou lien YouTube ; année ; commentaire »
+  //   « identifiant ou lien YouTube ; année ; solo|groupe|- ; titre — artiste » (corrige aussi le type,
+  //     le titre et l'artiste de la chanson ; « - » ou vide = type inchangé)
   // Séparateurs acceptés : ; , ou tabulation. Un « ? » après l'année = incertain (décoché par défaut).
   // Lignes vides et lignes commençant par # : ignorées.
-  // Renvoie [{ line, id, year, uncertain, comment, error }]
+  // Renvoie [{ line, id, year, uncertain, type, title, artist, comment, error }]
   function parseYearCorrections(text) {
     const maxYear = new Date().getFullYear();
     return String(text || '').split(/\r?\n/).map((raw, i) => ({ raw: raw.trim(), line: i + 1 }))
@@ -387,11 +396,26 @@ const Game = (() => {
         const [first = '', second = '', ...rest] = raw.split(/\s*[;\t,]\s*/);
         const fromUrl = first.match(/(?:[?&]v=|youtu\.be\/|\/embed\/)([A-Za-z0-9_-]{11})/);
         const id = fromUrl ? fromUrl[1] : first.trim();
-        const m = second.match(/^(\d{4})\s*(\?)?$/);
-        const item = { line, id, year: m ? +m[1] : 0, uncertain: !!m?.[2], comment: rest.join(', ').trim(), error: '' };
+        const m = second.match(/^(\d{3,4})\s*(\?)?$/);
+        const item = { line, id, year: m ? +m[1] : 0, uncertain: !!m?.[2], type: '', title: '', artist: '', comment: '', error: '' };
+        // Forme longue : 3e colonne solo / groupe / - / vide, suivie de « titre — artiste »
+        if (rest.length >= 2 && /^(solo|groupe|-)?$/i.test(rest[0])) {
+          const t = rest[0].toLowerCase();
+          item.type = t === 'solo' || t === 'groupe' ? t : '';
+          const names = rest.slice(1).join(', ').trim();
+          const sep = names.indexOf(' — ');
+          if (sep > 0) {
+            item.title = names.slice(0, sep).trim().slice(0, 300);
+            item.artist = names.slice(sep + 3).trim().slice(0, 200);
+          } else {
+            item.comment = names;
+          }
+        } else {
+          item.comment = rest.join(', ').trim();
+        }
         if (!/^[A-Za-z0-9_-]{11}$/.test(id)) item.error = 'identifiant de vidéo invalide';
         else if (!m) item.error = 'année manquante ou invalide';
-        else if (item.year < 1900 || item.year > maxYear) item.error = `année hors limites (1900-${maxYear})`;
+        else if (item.year < MIN_YEAR || item.year > maxYear) item.error = `année hors limites (${MIN_YEAR}-${maxYear})`;
         return item;
       });
   }
@@ -446,10 +470,13 @@ const Game = (() => {
   // Artiste d'une chanson et son type : 'solo', 'groupe' ou '' (inconnu).
   // source : 'manual' (corrigé par l'admin), 'mb' (MusicBrainz), 'collab' (déduit du nom) ou ''.
   // Une correction manuelle l'emporte toujours, même sur une collaboration.
+  // Un type donné à la chanson elle-même (source 'song') passe avant celui de l'artiste :
+  // Mozart est seul, mais sa symphonie est jouée par un orchestre.
   function artistInfo(entry, artistsByKey) {
     const name = displayInfo(entry).artist;
     const key = artistKey(name);
     const rec = key ? (artistsByKey || {})[key] : null;
+    if (entry?.type === 'solo' || entry?.type === 'groupe') return { name, key, type: entry.type, source: 'song', rec };
     if (rec?.source === 'manual' && rec.type) return { name, key, type: rec.type, source: 'manual', rec };
     if (isCollaboration(name)) return { name, key, type: 'groupe', source: 'collab', rec };
     if (rec?.type) return { name, key, type: rec.type, source: rec.source, rec };
@@ -478,6 +505,7 @@ const Game = (() => {
     pickAnchorYear,
     yearWarning,
     parseYearCorrections,
+    MIN_YEAR,
     getActiveOrder,
     getCurrentPlayerId,
     getCurrentSong,

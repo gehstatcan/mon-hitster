@@ -861,6 +861,7 @@ input::placeholder { color: var(--text-dim); }
   #screen-create  { --col: 1100px; }
   #screen-library, #screen-songs { --col: 1200px; }
   #screen-game    { --col: 980px; }
+  #screen-bingo   { --col: 1600px; }   /* écran de gestion : toute la largeur (le téléphone garde sa colonne de 520 px) */
 
   /* Accueil : bloc centré verticalement plutôt qu'un grand vide au milieu */
   #screen-home.active { justify-content: center; gap: 1rem; }
@@ -1400,6 +1401,7 @@ input::placeholder { color: var(--text-dim); }
 .imp-row input { width: 18px; height: 18px; accent-color: var(--accent); flex-shrink: 0; }
 .imp-name { flex: 1 1 260px; min-width: 0; color: var(--text); }
 .imp-comment, .imp-line { color: var(--text-muted); font-size: 13px; }
+.imp-changes { display: block; color: var(--accent); font-size: 13px; margin-top: 2px; }
 .imp-years { font-family: var(--font-mono); color: var(--text-muted); }
 .imp-years b { color: var(--year); }
 .imp-q { color: var(--warning); font-weight: 700; }
@@ -1491,3 +1493,266 @@ span.lib-chip { cursor: default; }
 .sc-type-none   { background: var(--warning-bg); color: var(--warning); }
 .sc-type-why { font-size: 12px; color: var(--text-dim); }
 .sc-artist-type .songs-small.active { border-color: var(--accent); color: var(--accent); }
+
+/* ═══ BINGO MUSICAL ═══ */
+#screen-create .cs-game  { order: 0; }
+#screen-create .cs-bingo { order: 1; }
+.bingo-face-hint { margin: 6px 0 10px; line-height: 1.5; }
+.cs-bingo .inline-field { margin-top: 10px; flex-wrap: wrap; }
+.bingo-lobby-info { font-weight: 700; color: var(--accent-light); margin-bottom: 8px; }
+
+/* Grille : 5 × 5, chaque case teintée par la couleur de sa catégorie (--cat) */
+.bingo-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.bg-cell {
+  position: relative; aspect-ratio: 1; border-radius: 10px;
+  background: color-mix(in srgb, var(--cat) 30%, var(--surface));
+  border: 2px solid color-mix(in srgb, var(--cat) 75%, transparent);
+  display: flex; align-items: center; justify-content: center; overflow: hidden;
+}
+.bg-label {
+  font-size: 11px; font-weight: 700; line-height: 1.1; text-align: center; padding: 2px;
+  color: color-mix(in srgb, var(--cat) 35%, white);
+}
+.bg-cell.marked { background: var(--cat); }
+.bg-cell.marked .bg-label { opacity: 0.35; color: #fff; }
+.bg-x { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  font-size: 2.2em; font-weight: 900; color: #fff; text-shadow: 0 2px 6px rgba(0,0,0,0.45); }
+.bg-cell.win { box-shadow: 0 0 0 3px #fff, 0 0 18px var(--cat); }
+.bingo-grid.mini { gap: 3px; }
+.bingo-grid.mini .bg-cell { border-radius: 4px; border-width: 1px; }
+.bingo-grid.mini .bg-x { font-size: 1em; }
+
+/* Légende des catégories */
+.bingo-legend { display: flex; flex-wrap: wrap; gap: 8px 16px; font-size: 14px; color: var(--text-muted); }
+.bl-item { display: flex; align-items: center; gap: 6px; }
+.bl-dot { width: 14px; height: 14px; border-radius: 4px; flex-shrink: 0; }
+
+/* Téléphone du joueur */
+.bingo-player { padding: 16px; display: flex; flex-direction: column; gap: 16px; max-width: 520px; margin: 0 auto; }
+.bingo-me { display: flex; align-items: center; gap: 8px; font-size: 20px; font-weight: 800; color: var(--text); }
+.bingo-grid.big { font-size: 15px; }
+.bingo-wait { text-align: center; }
+
+/* Écran de gestion (tablette ou laptop) */
+.bingo-host { padding: 20px; display: grid; gap: 24px; }
+.bingo-stage { display: flex; flex-direction: column; gap: 14px; }
+.bh-face { font-size: 24px; font-weight: 800; color: var(--text); font-family: var(--font-display); }
+.bh-meta { color: var(--text-muted); }
+.bingo-spin { font-size: 22px; padding: 18px; }
+.bingo-boards { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 16px; align-content: start; }
+.bingo-board { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px; }
+.bb-name { display: flex; align-items: center; gap: 6px; font-weight: 700; margin-bottom: 8px; color: var(--text); }
+.bb-count { margin-left: auto; font-family: var(--font-mono); font-size: 12px; color: var(--text-dim); }
+@media (min-width: 1000px) {
+  .bingo-host { grid-template-columns: 360px 1fr; align-items: start; }
+  .bingo-stage { position: sticky; top: 80px; }
+  .bingo-boards { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+}
+
+/* ── Bingo : manche (étapes 4 et 5) ── */
+.bh-side { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.bh-wheel-wrap { position: relative; width: 190px; height: 190px; margin: 4px auto 0; }
+.bh-wheel {
+  width: 100%; height: 100%; border-radius: 50%;
+  border: 6px solid rgba(255,255,255,0.9); box-shadow: 0 0 30px rgba(139,92,255,0.45);
+}
+.bh-pointer {
+  position: absolute; top: -18px; left: 50%; transform: translateX(-50%); z-index: 2;
+  font-size: 30px; color: #fff; text-shadow: 0 2px 6px rgba(0,0,0,0.6);
+}
+.bh-round { display: flex; flex-direction: column; gap: 12px; }
+.bh-big { font-size: 22px; font-weight: 700; color: var(--text); text-align: center; margin: 0; }
+.bh-hint { color: var(--text-muted); text-align: center; margin: 0; }
+.bh-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
+.bh-actions .btn-primary, .bh-actions .btn-secondary { flex: 1 1 auto; }
+.bingo-legend .bl-item.current { color: var(--text); font-weight: 800; }
+.bingo-legend .bl-item.current .bl-dot { box-shadow: 0 0 0 3px #fff; }
+
+/* Lecteur caché : il joue, mais on ne voit pas la vidéo (ni son titre) */
+.bingo-yt { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none; }
+.bingo-yt iframe { width: 200px; height: 120px; border: 0; }
+
+/* Catégorie en cours */
+.b-cat {
+  border-radius: var(--radius); padding: 14px 16px; text-align: center;
+  background: color-mix(in srgb, var(--cat) 28%, var(--surface));
+  border: 3px solid var(--cat); box-shadow: 0 0 22px color-mix(in srgb, var(--cat) 45%, transparent);
+}
+.b-cat-label { font-size: 22px; font-weight: 800; color: #fff; font-family: var(--font-display); }
+.b-cat.big .b-cat-label { font-size: 34px; }
+.b-joker {
+  display: inline-block; margin-bottom: 6px; padding: 3px 12px; border-radius: 999px;
+  background: #fff; color: #1a1033; font-weight: 900; letter-spacing: 2px; animation: b-pulse 0.8s ease-in-out infinite;
+}
+@keyframes b-pulse { 50% { transform: scale(1.08); } }
+
+/* Chrono */
+.bingo-timer { text-align: center; font-size: 15px; color: var(--text-muted); }
+.bingo-timer.running { font-family: var(--font-mono); font-size: 34px; font-weight: 800; color: var(--year); }
+.bingo-timer.big.running { font-size: 64px; }
+.bingo-timer.urgent { color: var(--danger); animation: b-pulse 0.5s ease-in-out infinite; }
+
+/* Révélation */
+.b-truth {
+  border-radius: var(--radius); padding: 14px; background: var(--surface);
+  border: 2px solid var(--cat); display: flex; flex-direction: column; gap: 8px;
+}
+.b-truth-k { font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: var(--text-dim); }
+.b-truth-v { font-size: 30px; font-weight: 900; color: #fff; line-height: 1.15; }
+.b-song { display: flex; gap: 12px; align-items: center; }
+.b-thumb { width: 72px; height: 72px; object-fit: cover; border-radius: 8px; flex-shrink: 0; }
+.b-song-title { font-weight: 800; color: var(--text); }
+.b-song-artist { color: var(--text-muted); }
+.b-song-year { font-family: var(--font-mono); color: var(--year); font-weight: 700; }
+.b-joker-status { text-align: center; font-size: 17px; color: var(--text); margin: 0; }
+
+/* Liste des joueurs et réponses (écran de gestion) */
+.bh-answers { display: flex; flex-direction: column; gap: 6px; }
+.bh-ans-title { font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: var(--text-dim); }
+.bh-ans-row {
+  display: flex; align-items: center; gap: 10px; padding: 8px 12px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 17px;
+}
+.bh-ans-row.winner { border-color: var(--year); box-shadow: 0 0 14px rgba(255,209,102,0.35); }
+.bh-rank { font-family: var(--font-mono); color: var(--text-dim); width: 22px; text-align: center; }
+.bh-ans-name { font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.bh-ans-v { margin-left: auto; text-align: right; overflow-wrap: anywhere; min-width: 4em; }
+.bh-ans-v .missing { color: var(--danger); font-weight: 700; }
+.bh-ans-v .ok { color: var(--success); } .bh-ans-v .ko { color: var(--danger); } .bh-ans-v .dim { color: var(--text-dim); }
+/* A-t-il coché ? (révélation) */
+.bh-mark { display: block; font-size: 14px; font-weight: 700; margin-top: 2px; }
+.bh-mark.done { color: var(--success); }
+.bh-mark.todo { color: var(--year); animation: bh-blink 1.2s ease-in-out infinite; }
+.bh-mark.maybe, .bh-mark.full { color: var(--text-dim); font-weight: 400; }
+@keyframes bh-blink { 50% { opacity: 0.35; } }
+.bh-todo { color: var(--year); font-weight: 700; }
+.bingo-spin.confirm { background: var(--year); color: #000; }
+/* Révélation : arrêter / réécouter la musique, sous la carte de la chanson */
+.bh-music { display: flex; justify-content: center; margin: 8px 0; }
+/* Grilles ouvertes (correction) */
+.bh-open-note { flex-basis: 100%; text-align: center; font-weight: 700; color: var(--year); margin: 0; }
+.bp-open {
+  text-align: center; font-weight: 700; color: #fff; border-radius: var(--radius); padding: 10px 12px;
+  background: color-mix(in srgb, var(--year) 22%, var(--surface)); border: 2px solid var(--year);
+}
+.bp-open small { font-weight: 400; }
+.bingo-board.has-bingo { border-color: var(--year); box-shadow: 0 0 18px rgba(255,209,102,0.4); }
+
+/* Téléphone : réponse en grand (on la montre aux autres) */
+.bp-status { display: flex; flex-direction: column; gap: 8px; }
+.bp-wait { text-align: center; font-size: 18px; color: var(--text-muted); margin: 8px 0; }
+.bp-hint { text-align: center; color: var(--text-muted); margin: 0; }
+.bp-hint.strong { color: var(--text); font-size: 17px; }
+.bp-answer { display: flex; flex-direction: column; gap: 10px; }
+.bp-text, .bp-year {
+  width: 100%; box-sizing: border-box; background: var(--surface); color: #fff;
+  border: 2px solid var(--border-strong); border-radius: var(--radius); padding: 12px 14px;
+  font-size: 28px; font-weight: 800; text-align: center; font-family: inherit; resize: none;
+}
+.bp-year { font-size: 48px; font-family: var(--font-mono); letter-spacing: 4px; }
+.bp-text:focus, .bp-year:focus { outline: none; border-color: var(--accent); }
+.bp-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.bp-choices.many { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
+.bp-choice {
+  background: var(--surface); color: var(--text); border: 2px solid var(--border-strong);
+  border-radius: var(--radius); padding: 18px 8px; font-size: 22px; font-weight: 800; cursor: pointer;
+}
+.bp-choice.sel { background: var(--accent); border-color: #fff; color: #fff; }
+.bp-choice.ok { border-color: var(--success); color: var(--success); }
+.bp-choice.ko { border-color: var(--danger); color: var(--danger); }
+.bp-done { font-size: 20px; padding: 16px; }
+.bp-my {
+  text-align: center; font-size: 40px; font-weight: 900; color: #fff; word-break: break-word;
+  background: var(--surface); border-radius: var(--radius); padding: 14px; border: 2px solid var(--border-strong);
+}
+.bp-my.empty { font-size: 20px; color: var(--text-dim); }
+/* Bonne / mauvaise réponse (quand le jeu peut juger : années, choix) */
+.bp-my.ok { border: 4px solid var(--success); background: color-mix(in srgb, var(--success) 22%, var(--surface)); }
+.bp-my.ko { border: 4px solid var(--danger); background: color-mix(in srgb, var(--danger) 22%, var(--surface)); }
+.bh-ans-row.ok { border: 2px solid var(--success); background: color-mix(in srgb, var(--success) 14%, var(--surface)); }
+.bh-ans-row.ko { border: 2px solid var(--danger); background: color-mix(in srgb, var(--danger) 14%, var(--surface)); }
+/* Petit carré de la couleur d'une catégorie (comme une case de la grille) */
+.b-sq {
+  display: inline-block; width: 1.4em; height: 1.4em; vertical-align: middle; margin-left: 4px; border-radius: 5px;
+  background: color-mix(in srgb, var(--cat) 30%, var(--surface));
+  border: 2px solid color-mix(in srgb, var(--cat) 75%, transparent);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--cat) 50%, transparent);
+}
+.bp-check { text-align: center; color: var(--text-muted); }
+.bp-check.ok { color: var(--success); font-weight: 700; } .bp-check.ko { color: var(--danger); font-weight: 700; }
+.bp-reveal { display: flex; flex-direction: column; gap: 10px; }
+.bp-bonus { display: flex; flex-direction: column; gap: 10px; }
+.bp-bonus-btn { border-color: var(--year); color: var(--year); }
+
+/* Cases : petite grille pendant la réponse, cases à cocher en surbrillance */
+.bingo-grid.small { max-width: 230px; margin: 0 auto; width: 100%; gap: 3px; }
+.bingo-grid.small .bg-cell { border-radius: 5px; border-width: 1px; }
+.bingo-grid.small .bg-x { font-size: 1.1em; }
+.bg-cell[onclick] { cursor: pointer; }
+.bg-cell.can { animation: b-glow 1.2s ease-in-out infinite; border-color: #fff; }
+@keyframes b-glow { 50% { box-shadow: 0 0 14px var(--cat); } }
+.bg-cell.this-round { outline: 3px solid #fff; outline-offset: -3px; }
+
+@media (min-width: 1000px) {
+  .bingo-host { grid-template-columns: 400px 1fr; }
+  .bh-wheel-wrap { width: 230px; height: 230px; }
+}
+/* Grand écran : trois colonnes — roulette | réponses | grilles des joueurs */
+@media (min-width: 1300px) {
+  .bh-side { display: grid; grid-template-columns: minmax(280px, 360px) 1fr; align-items: start; gap: 20px; }
+  .bh-side .bingo-boards { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
+}
+
+/* Bingo : écran de gestion déconnecté (bandeau sur les téléphones) */
+.bp-host-away {
+  background: color-mix(in srgb, var(--danger) 22%, var(--surface)); border: 2px solid var(--danger);
+  color: #fff; border-radius: var(--radius); padding: 12px 14px; text-align: center; font-weight: 700;
+}
+
+/* ── Bingo : fin de partie (étape 6) ── */
+.bingo-deck-size { text-align: center; color: var(--text-muted); margin: 6px 0; }
+.bingo-deck-size.small {
+  color: #fff; background: color-mix(in srgb, var(--year) 18%, var(--surface));
+  border: 2px solid var(--year); border-radius: var(--radius); padding: 10px 12px;
+}
+.bh-actions .bh-line, .bh-actions .bh-hint, .bh-actions .bh-big { flex-basis: 100%; }
+.bh-line { font-size: 20px; font-weight: 800; color: var(--year); text-align: center; margin: 4px 0; }
+.bh-tie, .bp-tie {
+  text-align: center; font-weight: 700; color: #fff; border-radius: var(--radius); padding: 10px 12px; margin: 0;
+  background: color-mix(in srgb, var(--accent) 22%, var(--surface)); border: 2px solid var(--accent);
+}
+.bingo-board.out { opacity: 0.4; }
+
+.bingo-end {
+  padding: 24px 16px 40px; max-width: 760px; margin: 0 auto;
+  display: flex; flex-direction: column; align-items: center; gap: 16px; text-align: center;
+}
+.be-hitster {
+  font-family: var(--font-display); font-size: clamp(48px, 12vw, 110px); font-weight: 900; line-height: 1;
+  background: linear-gradient(90deg, #8b5cff, #ff3d9a, #ffd166); -webkit-background-clip: text; background-clip: text; color: transparent;
+  animation: be-pop 0.9s cubic-bezier(.2, 1.6, .4, 1) both, b-pulse 1.6s ease-in-out 1s infinite;
+}
+@keyframes be-pop { from { transform: scale(0.2); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+.be-title { font-size: clamp(24px, 5vw, 38px); font-weight: 900; color: #fff; }
+.be-reason { color: var(--text-muted); margin: 0; }
+.be-boards { display: flex; flex-wrap: wrap; justify-content: center; gap: 16px; }
+.be-boards .bingo-board { width: 220px; }
+.be-rank { width: 100%; max-width: 480px; display: flex; flex-direction: column; gap: 6px; }
+.be-row {
+  display: flex; align-items: center; gap: 10px; padding: 8px 12px; text-align: left;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm);
+}
+.be-row.win { border: 2px solid var(--year); box-shadow: 0 0 14px rgba(255,209,102,0.35); }
+.be-score { margin-left: auto; font-family: var(--font-mono); font-size: 13px; color: var(--text-muted); white-space: nowrap; }
+.be-actions { display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 420px; }
+
+/* Bingo : réglages pendant la partie (écran de gestion) et choix de la face pour rejouer */
+.bh-settings { display: flex; flex-wrap: wrap; gap: 8px 18px; color: var(--text-muted); margin-top: 6px; }
+.bh-settings span { display: inline-flex; align-items: center; gap: 6px; }
+.bh-settings b { color: var(--text); min-width: 2.6em; text-align: center; }
+.bh-step {
+  width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--border-strong);
+  background: var(--surface); color: var(--text); font-size: 18px; font-weight: 800; cursor: pointer; line-height: 1;
+}
+.bh-step:hover { border-color: var(--accent); }
+.be-replay { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }

@@ -31,6 +31,8 @@ const App = (() => {
   const PLAYER_NAME_KEY = 'hitster_player_name';
   // Mode de jeu de la dernière partie créée : 'multi' (Chacun son écran) ou 'local' (Même écran)
   const GAME_MODE_KEY = 'hitster_game_mode';
+  const GAME_KIND_KEY = 'hitster_game_kind';        // 'hitster' (ligne du temps) ou 'bingo'
+  const BINGO_PREFS_KEY = 'hitster_bingo_prefs';    // { face, answerSec, jokerEvery }
   // Noms des joueurs de la dernière partie « Même écran » (pré-remplis la fois suivante)
   const LOCAL_PLAYERS_KEY = 'hitster_local_players';
 
@@ -42,8 +44,10 @@ const App = (() => {
 
   // « Chacun son écran » : la musique joue toujours sur l'appareil qui a créé la partie
   // (le grand écran branché au haut-parleur), jamais sur les téléphones.
+  // Reconnu par l'appareil (le joueur hôte de cet onglet), pas par le compte : l'admin connecté
+  // avec Google a le même compte sur son laptop et sa tablette.
   function _isMusicDevice(gs = state.gameState) {
-    return !state.localMode && !!gs?.hostUid && gs.hostUid === getUid();
+    return !state.localMode && !!gs?.players?.[state.myId]?.isHost;
   }
 
   function _rememberName(name) {
@@ -64,6 +68,7 @@ const App = (() => {
   function go(screen) {
     document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
     $('screen-' + screen).classList.add('active');
+    if (screen !== 'bingo' && state.bingoMusicOn) _stopBingoVideo();   // la musique du bingo continue après la révélation
   }
 
   let _toastContainer = null;
@@ -131,6 +136,19 @@ const App = (() => {
       modeRadio.dispatchEvent(new Event('change'));   // met à jour l'étiquette et le bouton
     }
 
+    // Jeu et réglages du bingo de la dernière partie créée
+    const savedKind = localStorage.getItem(GAME_KIND_KEY);
+    const kindRadio = document.querySelector(`input[name="game-kind"][value="${savedKind}"]`);
+    if (kindRadio) kindRadio.checked = true;
+    try {
+      const bp = JSON.parse(localStorage.getItem(BINGO_PREFS_KEY) || '{}');
+      const faceRadio = document.querySelector(`input[name="bingo-face"][value="${bp.face}"]`);
+      if (faceRadio) faceRadio.checked = true;
+      if (bp.answerSec) $('opt-bingo-sec').value = bp.answerSec;
+      if (bp.jokerEvery) $('opt-bingo-joker').value = bp.jokerEvery;
+    } catch {}
+    onGameKindChange();
+
     // Check for OAuth token in URL hash
     const token = YouTube.getTokenFromHash();
     if (token) {
@@ -154,6 +172,10 @@ const App = (() => {
   function showJoin(prefillCode = '') {
     go('join');
     if (prefillCode) $('join-code').value = prefillCode;
+    // Curseur dans le code ; arrivé par un lien (code déjà rempli), dans le nom s'il manque.
+    // Appelé directement dans le clic, sinon le téléphone n'ouvre pas le clavier.
+    const field = prefillCode && !$('join-name').value.trim() ? $('join-name') : $('join-code');
+    field.focus();
   }
 
   function stepWin(delta) {
@@ -299,12 +321,1183 @@ const App = (() => {
     // Mode local : le bouton "Continuer" gère l'avance, pas de timer
   }
 
+  // ── Bingo musical ──────────────────────────────────────────
+  // Logique pure dans bingo.js. L'appareil qui crée la partie (tablette ou laptop) est
+  // l'écran de gestion : il n'est pas un joueur. Chaque joueur rejoint avec son téléphone.
+
+  function _gameKind() {
+    return document.querySelector('input[name="game-kind"]:checked')?.value === 'bingo' ? 'bingo' : 'hitster';
+  }
+
+  // Affiche les réglages du jeu choisi dans le formulaire de création
+  function onGameKindChange() {
+    const bingo = _gameKind() === 'bingo';
+    document.querySelectorAll('#screen-create .cs-name, #screen-create .cs-mode, #screen-create .cs-win, #screen-create .cs-options')
+      .forEach(el => { el.style.display = bingo ? 'none' : ''; });
+    document.querySelector('#screen-create .cs-bingo').style.display = bingo ? '' : 'none';
+    const isLocal = document.querySelector('input[name="game-mode"]:checked')?.value === 'local';
+    $('create-btn').textContent = bingo ? 'Créer le bingo ↗' : (isLocal ? 'Configurer les joueurs →' : 'Créer et inviter ↗');
+    localStorage.setItem(GAME_KIND_KEY, bingo ? 'bingo' : 'hitster');
+  }
+
+  async function _createBingoGame() {
+    const clamp = (v, lo, hi, def) => Math.max(lo, Math.min(hi, parseInt(v) || def));
+    const face = document.querySelector('input[name="bingo-face"]:checked')?.value === 'B' ? 'B' : 'A';
+    const answerSec = clamp($('opt-bingo-sec').value, 5, 120, 25);
+    const jokerEvery = clamp($('opt-bingo-joker').value, 3, 50, 10);
+    localStorage.setItem(BINGO_PREFS_KEY, JSON.stringify({ face, answerSec, jokerEvery }));
+
+    if (!(await initFirebase()) || !getUid()) {
+      toast('Connexion au serveur impossible, réessaie plus tard', 'error');
+      return;
+    }
+    const songs = await _buildDeckFromForm();
+    if (!songs) return;
+    // Type d'artiste (solo ou groupe) de chaque carte, pour la catégorie « Solo ou groupe »
+    songs.forEach(s => { s.type = Game.artistInfo(_createData.songs[s.id] || {}, _createData.artists).type; });
+    const code = await _findFreeCode();
+    if (!code) { toast('Impossible de réserver un code de partie, réessaie', 'error'); return; }
+    state.gameCode = code;
+    state.localMode = false;
+
+    go('lobby');
+    $('lobby-code').textContent = code;
+    $('loading-songs').style.display = 'none';
+    $('start-btn').style.display = 'none';
+    $('lobby-waiting').style.display = 'none';
+    $('lobby-players').innerHTML = '';
+
+    const deckSel = _getCreateSelection();   // gardé pour ajouter des chansons en fin de paquet
+    const gs = Bingo.createState({ hostUid: getUid(), hostDevice: state.myId, songs, face, answerSec, jokerEvery, deckSel });
+    const { ref, set } = window._fbImports;
+    const gameRef = ref(getDb(), 'games/' + code);
+    try {
+      await set(gameRef, gs);
+    } catch (e) {
+      console.error('Création du bingo refusée :', e);
+      toast('Création de la partie refusée, réessaie', 'error');
+      go('create');
+      return;
+    }
+    state.gameRef = gameRef;
+    state.gameState = gs;
+    subscribeToGame(code);
+    _renderBingoLobby(gs, []);
+  }
+
+  // L'écran de gestion = l'onglet qui a créé la partie (même compte Google possible sur plusieurs appareils)
+  function _isBingoHost(gs) {
+    return !!gs && gs.hostUid === getUid() && (!gs.hostDevice || gs.hostDevice === state.myId);
+  }
+
+  function _renderBingoLobby(gs, players) {
+    const host = _isBingoHost(gs);
+    $('lobby-players').innerHTML = `
+      <div class="bingo-lobby-info">🎱 Bingo musical · ${esc(Bingo.FACE_NAMES[gs.face] || '')}</div>
+      ${_bingoDeckSizeHtml(gs)}` +
+      (players.length
+        ? players.map(p => `
+          <div class="player-row">
+            <div class="pr-dot" style="background:${p.color}"></div>
+            <div class="pr-name">${esc(p.name)}</div>
+          </div>`).join('')
+        : `<p class="lib-hint">Aucun joueur pour l'instant.</p>`);
+    $('start-btn').style.display = host && players.length >= 1 ? 'block' : 'none';
+    $('lobby-waiting').style.display = 'block';
+    $('lobby-waiting').textContent = host
+      ? 'Chaque joueur, toi compris, rejoint avec son téléphone : bouton « Rejoindre » et le code ci-dessus, ou le lien partagé.'
+      : 'En attente du lancement par l\'écran de jeu…';
+  }
+
+  // Taille du paquet : une partie de bingo dure souvent 15 à 30 chansons
+  const BINGO_SMALL_DECK = 20;
+  function _bingoDeckSizeHtml(gs) {
+    const n = gs.songs?.length || 0;
+    return n < BINGO_SMALL_DECK
+      ? `<p class="bingo-deck-size small">⚠ Seulement ${n} chanson${n > 1 ? 's' : ''} dans le paquet : la partie risque de s'arrêter avant une ligne.
+          Vérifie la plage d'années et les % des listes (on pourra aussi en ajouter en cours de partie).</p>`
+      : `<p class="bingo-deck-size">🃏 ${n} chansons dans le paquet</p>`;
+  }
+
+  // Lancement : une grille différente pour chaque joueur
+  async function _startBingoGame() {
+    const gs = state.gameState;
+    if (!_isBingoHost(gs)) return;
+    const ids = Object.keys(gs.players || {});
+    if (!ids.length) { toast('Il faut au moins un joueur', 'error'); return; }
+    const changes = { status: 'playing' };
+    ids.forEach(id => {
+      changes[`players/${id}/grid`] = Bingo.makeGrid();
+      changes[`players/${id}/marks`] = null;
+    });
+    try {
+      const { ref, update } = window._fbImports;
+      await update(ref(getDb(), 'games/' + state.gameCode), changes);
+    } catch (e) {
+      console.error('Lancement refusé :', e);
+      toast('Impossible de lancer la partie', 'error');
+    }
+  }
+
+  function _onBingoState(gs, currentScreen) {
+    if (gs.status === 'lobby') {
+      if (currentScreen === 'screen-lobby') renderLobby(gs);
+      return;
+    }
+    if (currentScreen !== 'screen-bingo') go('bingo');
+    if (_isBingoHost(gs)) _bingoHostPresence(gs);
+    _renderBingo(gs);
+  }
+
+  // Présence de l'écran de gestion : games/<code>/hostOnline = true tant qu'il est connecté.
+  // Firebase écrit false lui-même (onDisconnect) si l'onglet se ferme ou perd le réseau.
+  // Au retour, l'hôte voit false et se réinscrit. Les vieilles parties (sans ce champ) n'affichent rien.
+  let _presencePending = false;
+  function _bingoHostPresence(gs) {
+    if (gs.hostOnline === true || _presencePending || !window._fbImports?.onDisconnect) return;
+    _presencePending = true;
+    const { ref, set, onDisconnect } = window._fbImports;
+    const r = ref(getDb(), `games/${state.gameCode}/hostOnline`);
+    onDisconnect(r).set(false)
+      .then(() => set(r, true))
+      .catch(e => console.warn('Présence de l\'hôte :', e))
+      .finally(() => { _presencePending = false; });
+  }
+
+  // ── Bingo : une manche (une chanson) ──
+  // games/<code>/round : { n, songIndex, cat, joker, phase: 'spinning' | 'answering' | 'revealed',
+  //   timerEnd (heure du serveur ; 0 = chrono pas encore lancé), jokerTurn, jokerWinner,
+  //   bonus: { idJoueur: true } (croix déjà retirée à un adversaire pendant cette manche) }
+  // games/<code>/answers/<idJoueur> : { value, finishedAt (heure du serveur) } — vidé à chaque roulette
+  // players/<id>/marks/<case> = numéro de la manche où la case a été cochée
+  // L'écran de gestion décide : lancer le chrono au premier « J'ai fini », révéler à la fin.
+
+  const SPIN_MS = 3000;          // durée de la roulette
+  const REVEAL_GRACE_MS = 1200;  // laisse arriver les réponses envoyées à la dernière seconde
+  const SONG_START_SEC = 30;     // début de l'extrait dans la vidéo
+
+  // Heure du serveur (le chrono doit être le même sur tous les appareils)
+  let _serverOffset = 0;
+  let _serverOffsetWatched = false;
+  function _watchServerOffset() {
+    if (_serverOffsetWatched || !window._fbImports || !getDb()) return;
+    _serverOffsetWatched = true;
+    const { ref, onValue } = window._fbImports;
+    onValue(ref(getDb(), '.info/serverTimeOffset'), snap => { _serverOffset = snap.val() || 0; });
+  }
+  function _serverNow() { return Date.now() + _serverOffset; }
+
+  async function _bingoUpdate(changes) {
+    try {
+      const { ref, update } = window._fbImports;
+      await update(ref(getDb(), 'games/' + state.gameCode), changes);
+      return true;
+    } catch (e) {
+      console.error('Bingo : écriture refusée', e);
+      toast('Écriture refusée par le serveur', 'error');
+      return false;
+    }
+  }
+
+  // Tout ce qu'il faut pour dessiner une manche
+  function _bingoCtx(gs) {
+    const cats = Bingo.categories(gs.face, gs.pivot);
+    const round = gs.round || null;
+    const cat = round ? cats[round.cat] : null;
+    const song = round ? gs.songs?.[round.songIndex] : null;
+    const answers = gs.answers || {};
+    const finishedAt = {};
+    Object.entries(answers).forEach(([id, a]) => { if (a?.finishedAt) finishedAt[id] = a.finishedAt; });
+    const order = Bingo.finishOrder(finishedAt);          // ordre des « J'ai fini »
+    const players = Object.values(gs.players || {}).sort((a, b) => a.joinedAt - b.joinedAt);
+    return { cats, round, cat, song, answers, order, players, pivot: gs.pivot };
+  }
+
+  function _answerLabel(cat, value) {
+    if (value === undefined || value === null || value === '') return '—';
+    return cat?.answer === 'decade' ? Bingo.decadeLabel(Number(value)) : String(value);
+  }
+
+  // Le jeu peut-il juger cette catégorie ? (années, décennie, choix : oui ; titre et artiste : non)
+  function _bingoVerifiable(cat) { return !!cat && cat.answer !== 'text'; }
+
+  // Verdict d'un joueur : true / false, ou null quand ce sont les joueurs qui jugent. Pas de réponse = false.
+  function _bingoCheckOf(ctx, id) {
+    const a = ctx.answers[id];
+    if (!a || a.value === undefined || a.value === null || String(a.value).trim() === '') return false;
+    return Bingo.checkAnswer(ctx.cat, ctx.song, ctx.pivot, a.value);
+  }
+
+  // Gagnant du joker. Catégorie vérifiable : le premier, dans l'ordre des « J'ai fini », qui a bon
+  // (calculé, donc recalculé si l'année est corrigée). Titre / artiste : celui qui a dit « J'ai bon ».
+  function _jokerWinner(ctx) {
+    if (!ctx.round?.joker) return null;
+    if (_bingoVerifiable(ctx.cat)) return ctx.order.find(id => _bingoCheckOf(ctx, id) === true) || null;
+    return ctx.round.jokerWinner || null;
+  }
+
+  // Joueur qui doit dire s'il a bon (titre / artiste seulement ; le suivant dans l'ordre si le précédent a raté)
+  function _jokerCandidate(ctx) {
+    if (_bingoVerifiable(ctx.cat) || _jokerWinner(ctx)) return null;
+    return ctx.order[ctx.round?.jokerTurn || 0] || null;
+  }
+
+  // A-t-il coché sa case pour cette chanson ? (révélation, écran de gestion)
+  // 'done' : coché · 'todo' : bonne réponse (ou joker gagné) mais pas encore coché ·
+  // 'maybe' : titre / artiste, le jeu ne sait pas s'il a bon · 'full' : plus de case libre · '' : rien à cocher
+  function _bingoMarkState(ctx, p) {
+    const { round } = ctx;
+    if (!round || round.phase !== 'revealed') return '';
+    const marks = p.marks || {};
+    if (Object.values(marks).some(v => v === round.n)) return 'done';
+    let should;
+    if (round.joker) {
+      const jw = _jokerWinner(ctx);
+      should = jw === p.id ? true : !jw && _jokerCandidate(ctx) === p.id ? null : false;
+    } else {
+      should = _bingoCheckOf(ctx, p.id);
+    }
+    if (should === false) return '';
+    const free = Array.isArray(p.grid) && p.grid.some((_, i) => Bingo.canMark(p.grid, marks, i, round.cat, round.joker));
+    if (!free) return 'full';
+    return should ? 'todo' : 'maybe';
+  }
+
+  // Joueurs actifs qui ont bon mais n'ont pas encore coché
+  function _bingoMarkTodo(gs, ctx) {
+    const active = new Set(Bingo.activeIds(gs.players, gs.finalists));
+    return ctx.players.filter(p => active.has(p.id) && _bingoMarkState(ctx, p) === 'todo').map(p => p.id);
+  }
+
+  // Grille : cases colorées par catégorie ; « ✕ » sur les cases cochées.
+  // opts : { labels, tap (nom de la fonction App), canTap(i), roundN }
+  function _bingoGridHtml(grid, marks, cats, opts = {}) {
+    if (!Array.isArray(grid) || grid.length !== Bingo.CELLS) return '<p class="lib-hint">Grille absente.</p>';
+    const winning = new Set(Bingo.completedLines(marks).flat());
+    return grid.map((c, i) => {
+      const cat = cats[c];
+      const marked = Bingo.isMarked(marks, i);
+      const cls = ['bg-cell'];
+      if (marked) cls.push('marked');
+      if (winning.has(i)) cls.push('win');
+      if (opts.roundN && marks?.[i] === opts.roundN) cls.push('this-round');
+      if (opts.canTap?.(i)) cls.push('can');
+      const tap = opts.tap ? ` onclick="App.${opts.tap}(${i})"` : '';
+      return `<div class="${cls.join(' ')}" style="--cat:${cat?.color || '#555'}"${tap}>
+          ${opts.labels ? `<span class="bg-label">${esc(cat?.short || '')}</span>` : ''}
+          ${marked ? '<span class="bg-x">✕</span>' : ''}
+        </div>`;
+    }).join('');
+  }
+
+  function _bingoLegendHtml(cats, current = -1) {
+    return cats.map(c => `<div class="bl-item${c.index === current ? ' current' : ''}">
+        <span class="bl-dot" style="background:${c.color}"></span>${esc(c.label)}</div>`).join('');
+  }
+
+  // Bandeau de la catégorie en cours
+  function _bingoCatHtml(cat, joker, big) {
+    if (!cat) return '';
+    return `<div class="b-cat${big ? ' big' : ''}" style="--cat:${cat.color}">
+        ${joker ? '<div class="b-joker">🃏 JOKER</div>' : ''}
+        <div class="b-cat-label">${esc(cat.label)}</div>
+      </div>`;
+  }
+
+  // Bonne réponse et chanson (révélation)
+  function _bingoTruthHtml(ctx, gs) {
+    const { cat, song } = ctx;
+    if (!song || !cat) return '';
+    const typeTxt = song.type === 'groupe' ? 'Groupe' : song.type === 'solo' ? 'Solo' : '';
+    return `<div class="b-truth" style="--cat:${cat.color}">
+        <div class="b-truth-k">Réponse</div>
+        <div class="b-truth-v">${esc(Bingo.answerText(cat, song, gs.pivot))}</div>
+        <div class="b-song">
+          ${song.thumb ? `<img class="b-thumb" src="${esc(song.thumb)}" alt="" />` : ''}
+          <div>
+            <div class="b-song-title">${esc(song.title)}</div>
+            <div class="b-song-artist">${esc(song.artist)}${typeTxt ? ' · ' + typeTxt : ''}</div>
+            <div class="b-song-year">${song.year || ''}</div>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  function _renderBingo(gs) {
+    _watchServerOffset();
+    const ctx = _bingoCtx(gs);
+    const host = _isBingoHost(gs);
+    const finished = gs.status === 'finished';
+    $('bingo-end').style.display = finished ? '' : 'none';
+    $('bingo-host').style.display = host && !finished ? '' : 'none';
+    $('bingo-player').style.display = !host && !finished ? '' : 'none';
+    $('bingo-title').textContent = `Bingo musical · ${state.gameCode || ''}`;
+    if (finished) {
+      if (host) _stopBingoVideo();
+      _renderBingoEnd(gs, ctx, host);
+      return;
+    }
+    if (host) _renderBingoHost(gs, ctx); else _renderBingoPlayer(gs, ctx);
+    _bingoStartTick();
+  }
+
+  // ── Fin de partie : « HITSTER ! » sur tous les écrans ──
+  // gs.winners : [idJoueur] ; gs.endReason : 'line' (ligne complète) ou 'deck' (fin du paquet)
+  function _renderBingoEnd(gs, ctx, host) {
+    const winners = (Array.isArray(gs.winners) ? gs.winners : Object.values(gs.winners || {}))
+      .filter(id => gs.players?.[id]);
+    const name = id => `<span style="color:${gs.players[id].color}">${esc(gs.players[id].name)}</span>`;
+    const iWon = winners.includes(state.myId);
+    const title = winners.length > 1
+      ? `🏆 Gagnants : ${winners.map(name).join(' et ')}`
+      : winners.length ? `🏆 ${name(winners[0])} gagne !` : 'Partie terminée';
+    const reason = gs.endReason === 'deck'
+      ? 'Plus de chansons dans le paquet : victoire au plus grand nombre de lignes, puis de cases cochées.'
+      : 'Ligne complète !';
+    const rows = Bingo.ranking(gs.players, winners).map((p, i) => {
+      const lines = Bingo.lineCount(p.marks), cells = Bingo.markCount(p.marks);
+      return `<div class="be-row${winners.includes(p.id) ? ' win' : ''}">
+          <span class="bh-rank">${i + 1}</span><span class="pr-dot" style="background:${p.color}"></span>
+          <span class="bh-ans-name">${esc(p.name)}</span>
+          <span class="be-score">${lines} ligne${lines > 1 ? 's' : ''} · ${cells} case${cells > 1 ? 's' : ''}</span>
+        </div>`;
+    }).join('');
+    // Grilles des gagnants, ligne gagnante en évidence
+    const boards = winners.map(id => {
+      const p = gs.players[id];
+      return `<div class="bingo-board has-bingo"><div class="bb-name"><span class="pr-dot" style="background:${p.color}"></span>${esc(p.name)}</div>
+        <div class="bingo-grid mini">${_bingoGridHtml(p.grid, p.marks, ctx.cats, {})}</div></div>`;
+    }).join('');
+    const actions = host
+      ? `<p class="be-reason">Rejouer avec les mêmes joueurs et de nouvelles grilles :</p>
+         <div class="be-replay">${['A', 'B'].map(f => `
+           <button class="${gs.face === f ? 'btn-primary' : 'btn-secondary'}" onclick="App.bingoReplay('${f}')">
+             🔁 ${esc(Bingo.FACE_NAMES[f])}</button>`).join('')}</div>
+         <button class="btn-secondary" onclick="App.go('home')">Accueil</button>`
+      : `<p class="bp-wait">L'écran de gestion peut lancer une nouvelle partie : reste ici.</p>
+         <button class="btn-secondary" onclick="App.go('home')">Quitter</button>`;
+    $('bingo-end').innerHTML = `
+      <div class="be-hitster">HITSTER !</div>
+      <div class="be-title">${title}</div>
+      <p class="be-reason">${reason}${iWon ? ' Bravo ! 🎉' : ''}</p>
+      <div class="be-boards">${boards}</div>
+      <div class="be-rank">${rows}</div>
+      <div class="be-actions">${actions}</div>`;
+    // Confettis et vibration, une fois par partie
+    const key = `${state.gameCode}-${gs.gameNo || 1}`;
+    if (state.bingoEndShown !== key) {
+      state.bingoEndShown = key;
+      _confetti();
+      if (iWon) try { navigator.vibrate?.([300, 100, 300, 100, 600]); } catch {}
+    }
+  }
+
+  // ── Écran de gestion ──
+
+  function _renderBingoHost(gs, ctx) {
+    const { cats, round, cat } = ctx;
+    const total = gs.songs?.length || 0;
+    const left = Math.max(0, total - (gs.songIndex || 0));
+    $('bingo-host-info').innerHTML = `
+      <div class="bh-face">${esc(Bingo.FACE_NAMES[gs.face] || '')}</div>
+      <div class="bh-meta">Chanson ${round?.n || 0} · ${left} restantes</div>
+      <div class="bh-settings">
+        <span>⏱ Chrono <button class="bh-step" onclick="App.bingoSetting('answerSec', -5)">−</button>
+          <b>${gs.answerSec} s</b><button class="bh-step" onclick="App.bingoSetting('answerSec', 5)">+</button></span>
+        <span>🃏 Joker 1 sur <button class="bh-step" onclick="App.bingoSetting('jokerEvery', -1)">−</button>
+          <b>${gs.jokerEvery}</b><button class="bh-step" onclick="App.bingoSetting('jokerEvery', 1)">+</button></span>
+      </div>`;
+
+    const wheel = $('bh-wheel');
+    if (!wheel.dataset.ready) {
+      const step = 360 / cats.length;
+      wheel.style.background = `conic-gradient(${cats.map((c, i) => `${c.color} ${i * step}deg ${(i + 1) * step}deg`).join(', ')})`;
+      wheel.dataset.ready = '1';
+    }
+    const shown = round && round.phase !== 'spinning';
+    $('bingo-legend-host').innerHTML = _bingoLegendHtml(cats, shown ? round.cat : -1);
+
+    // Fin du paquet : ajouter des chansons (mêmes listes) ou terminer
+    const deckEnd = `<p class="bh-big">Plus de chansons dans le paquet.</p>
+      ${gs.deckSel ? `<button class="btn-primary" onclick="App.bingoAddSongs()" ${state.bingoAdding ? 'disabled' : ''}>
+        ${state.bingoAdding ? 'Ajout en cours…' : `➕ Ajouter ${BINGO_ADD_SONGS} chansons`}</button>` : ''}
+      <button class="btn-secondary" onclick="App.bingoEnd()">🏁 Terminer la partie</button>`;
+    const name = id => `<b style="color:${gs.players[id].color}">${esc(gs.players[id].name)}</b>`;
+    // Bonne réponse mais pas encore de croix : on prévient, et il faut appuyer deux fois pour tourner
+    const todo = round?.phase === 'revealed' ? _bingoMarkTodo(gs, ctx) : [];
+    const confirm = todo.length && state.bingoSpinConfirm === round.n;
+    const todoNote = todo.length
+      ? `<p class="bh-hint bh-todo">⌛ Pas encore coché : ${todo.map(name).join(', ')}</p>` : '';
+    const spinBtn = left > 0
+      ? todoNote + `<button class="btn-primary bingo-spin${confirm ? ' confirm' : ''}" onclick="App.spinBingo()">${confirm
+          ? `⚠ ${todo.length} joueur${todo.length > 1 ? 's n\'ont' : ' n\'a'} pas coché : tourner quand même ?`
+          : '🎡 Tourner la roulette'}</button>`
+      : deckEnd;
+    // Grilles ouvertes : tout le monde peut corriger sa grille (cocher / décocher n'importe quelle case)
+    const openBtn = round?.phase === 'revealed'
+      ? `<button class="btn-secondary bh-open" onclick="App.bingoToggleOpen()">${round.open
+          ? '🔒 Fermer les grilles' : '🔓 Ouvrir les grilles (corriger)'}</button>` : '';
+    const openNote = round?.open
+      ? `<p class="bh-open-note">🔓 Grilles ouvertes : chaque joueur peut cocher ou décocher n'importe quelle case de sa grille.</p>` : '';
+    const finalists = gs.finalists ? Bingo.activeIds(gs.players, gs.finalists) : null;
+    const tieNote = finalists
+      ? `<p class="bh-tie">⚔ Égalité : ${finalists.map(name).join(', ')} continuent seuls. Le premier qui complète une nouvelle ligne gagne.</p>` : '';
+    let html = '';
+    let actions = '';
+    if (!round) {
+      html = `<p class="bh-big">Prêts ? Les joueurs voient leur grille sur leur téléphone.</p>${tieNote}`;
+      actions = spinBtn;
+    } else if (round.phase === 'spinning') {
+      html = `<p class="bh-big">🎡 La roulette tourne…</p>`;
+      // Page rechargée pendant la roulette : permettre de continuer
+      if (!state.bingoSpinning) actions = `<button class="btn-primary" onclick="App.bingoResume()">▶ Démarrer la chanson</button>`;
+    } else if (round.phase === 'answering') {
+      html = _bingoCatHtml(cat, round.joker, true) +
+        (round.joker ? `<p class="bh-hint">Le plus rapide qui a bon gagne le joker : il coche n'importe quelle case !</p>` : '') +
+        `<div class="bingo-timer big"></div>`;
+      actions = `<button class="btn-secondary" onclick="App.bingoReplayMusic()">🔊 Relancer la musique</button>
+        <button class="btn-secondary" onclick="App.bingoReveal()">Révéler maintenant</button>`;
+    } else {
+      // Sous la carte de la chanson : arrêter la musique, ou la réécouter
+      const musicBtn = `<div class="bh-music">${state.bingoMusicOn
+        ? `<button class="btn-secondary" onclick="App.bingoStopMusic()">⏹ Arrêter la musique</button>`
+        : `<button class="btn-secondary" onclick="App.bingoReplayMusic()">🔊 Réécouter</button>`}</div>`;
+      html = _bingoCatHtml(cat, round.joker, false) + _bingoTruthHtml(ctx, gs) + musicBtn + _bingoJokerStatusHtml(ctx, gs) + tieNote;
+      // Quelqu'un a complété une ligne : on laisse tout le monde cocher, puis l'hôte annonce
+      const pending = Bingo.pendingWinners(gs.players, gs.finalists);
+      actions = pending.length
+        ? `<p class="bh-line">🎉 Ligne complète : ${pending.map(name).join(', ')} !</p>
+           <p class="bh-hint">Attends que tout le monde ait coché sa case, puis annonce.</p>${todoNote}
+           <button class="btn-primary bingo-spin" onclick="App.bingoAnnounce()">🏆 HITSTER ! Annoncer</button>`
+        : spinBtn;
+      actions = openNote + actions + openBtn;
+    }
+    $('bh-round').innerHTML = html;
+    // Correction d'année (admin) : seulement à la révélation ; redessinée quand elle change (la saisie reste)
+    const fixKey = round?.phase === 'revealed' && _admin.isAdmin && ctx.song
+      ? `${round.n}|${state.bingoFixOpen === round.n ? 1 : 0}|${ctx.song.year}` : '';
+    if (state.bingoFixKey !== fixKey) {
+      state.bingoFixKey = fixKey;
+      $('bh-fix').innerHTML = fixKey ? _bingoFixHtml(ctx) : '';
+      if (state.bingoFixOpen === round?.n) $('bh-fix-input')?.focus();
+    }
+    $('bh-actions').innerHTML = actions;
+    $('bh-answers').innerHTML = _bingoHostAnswersHtml(gs, ctx);
+    $('bingo-boards').innerHTML = ctx.players.map(p => `
+      <div class="bingo-board${Bingo.hasBingo(p.marks) ? ' has-bingo' : ''}${finalists && !finalists.includes(p.id) ? ' out' : ''}">
+        <div class="bb-name"><span class="pr-dot" style="background:${p.color}"></span>${esc(p.name)}
+          <span class="bb-count">${Bingo.markCount(p.marks)} / ${Bingo.CELLS}</span></div>
+        <div class="bingo-grid mini">${_bingoGridHtml(p.grid, p.marks, cats, { roundN: round?.n })}</div>
+      </div>`).join('');
+    _bingoHostAuto(gs);
+  }
+
+  function _bingoJokerStatusHtml(ctx, gs) {
+    const { round } = ctx;
+    if (!round?.joker) return '';
+    const name = id => esc(gs.players?.[id]?.name || '?');
+    const jw = _jokerWinner(ctx);
+    if (jw) return `<p class="b-joker-status">🃏 Joker gagné par <b>${name(jw)}</b> : il coche la case de son choix.</p>`;
+    const cand = _jokerCandidate(ctx);
+    if (cand) return `<p class="b-joker-status">🃏 <b>${name(cand)}</b> a fini en ${(round.jokerTurn || 0) + 1}<sup>${round.jokerTurn ? 'e' : 'er'}</sup> : a-t-il bon ?</p>`;
+    return `<p class="b-joker-status">🃏 Personne n'a gagné le joker.</p>`;
+  }
+
+  const BINGO_MARK_LABELS = { done: '✕ cochée', todo: '⌛ doit cocher', maybe: '? coche s\'il a bon', full: 'aucune case libre' };
+
+  // Liste des joueurs : qui a fini (et dans quel ordre), puis leurs réponses à la révélation
+  function _bingoHostAnswersHtml(gs, ctx) {
+    const { round, cat, song, answers, order, players } = ctx;
+    if (!round || round.phase === 'spinning') return '';
+    const revealed = round.phase === 'revealed';
+    const rankOf = id => { const r = order.indexOf(id); return r < 0 ? 999 : r; };
+    const active = new Set(Bingo.activeIds(gs.players, gs.finalists));   // égalité : seuls les finalistes répondent
+    const rows = players.filter(p => active.has(p.id)).sort((a, b) => rankOf(a.id) - rankOf(b.id)).map(p => {
+      const a = answers[p.id];
+      const r = order.indexOf(p.id);
+      let status, verdict = '';
+      if (!revealed) {
+        status = a?.finishedAt ? '✓ fini' : '<span class="dim">✍ écrit…</span>';
+      } else {
+        const empty = a?.value === undefined || a?.value === null || String(a.value).trim() === '';
+        if (empty) {
+          // Pas de réponse : comme une mauvaise réponse, affichée « Trop lent »
+          verdict = ' ko';
+          status = '<span class="missing">⏳ Trop lent</span>';
+        } else {
+          const check = Bingo.checkAnswer(cat, song, gs.pivot, a.value);
+          verdict = check === true ? ' ok' : check === false ? ' ko' : '';
+          status = `<b>${esc(_answerLabel(cat, a.value))}</b>${check === true ? ' <span class="ok">✓</span>' : check === false ? ' <span class="ko">✗</span>' : ''}`;
+        }
+      }
+      const ms = revealed ? _bingoMarkState(ctx, p) : '';
+      const mark = BINGO_MARK_LABELS[ms] ? `<span class="bh-mark ${ms}">${BINGO_MARK_LABELS[ms]}</span>` : '';
+      return `<div class="bh-ans-row${verdict}${revealed && _jokerWinner(ctx) === p.id ? ' winner' : ''}">
+          <span class="bh-rank">${r >= 0 ? r + 1 : '–'}</span>
+          <span class="pr-dot" style="background:${p.color}"></span>
+          <span class="bh-ans-name">${esc(p.name)}</span>
+          <span class="bh-ans-v">${status}${mark}</span>
+        </div>`;
+    }).join('');
+    return `<div class="bh-ans-title">${revealed ? 'Réponses (dans l\'ordre des « J\'ai fini »)' : 'Joueurs'}</div>${rows}`;
+  }
+
+  // Décisions de l'écran de gestion : lancer le chrono, révéler
+  function _bingoHostAuto(gs) {
+    const round = gs.round;
+    if (!_isBingoHost(gs) || !round || round.phase !== 'answering') return;
+    const ctx = _bingoCtx(gs);
+    if (!round.timerEnd && ctx.order.length && state.bingoTimerSet !== round.n) {
+      state.bingoTimerSet = round.n;
+      const first = ctx.answers[ctx.order[0]].finishedAt;
+      _bingoUpdate({ 'round/timerEnd': first + (gs.answerSec || 25) * 1000 });
+    }
+    const active = Bingo.activeIds(gs.players, gs.finalists);
+    const allDone = active.length > 0 && active.every(id => ctx.answers[id]?.finishedAt);
+    const timeUp = round.timerEnd && _serverNow() >= round.timerEnd + REVEAL_GRACE_MS;
+    if ((allDone || timeUp) && state.bingoRevealed !== round.n) {
+      state.bingoRevealed = round.n;
+      bingoReveal();
+    }
+  }
+
+  async function spinBingo() {
+    const gs = state.gameState;
+    if (!_isBingoHost(gs) || state.bingoSpinning) return;
+    if (gs.round && gs.round.phase !== 'revealed') return;
+    // Des joueurs ont bon mais n'ont pas coché : le premier appui demande confirmation
+    if (gs.round && _bingoMarkTodo(gs, _bingoCtx(gs)).length && state.bingoSpinConfirm !== gs.round.n) {
+      state.bingoSpinConfirm = gs.round.n;
+      _renderBingo(gs);
+      return;
+    }
+    // Prochaine chanson pour laquelle la roulette trouve une catégorie (tirage dans le sac de billes)
+    const bag0 = Array.isArray(gs.bag) ? gs.bag : Object.values(gs.bag || {});
+    let idx = gs.songIndex || 0;
+    let draw = { cat: -1 };
+    while (idx < (gs.songs?.length || 0)) {
+      draw = Bingo.spinFromBag(gs.face, gs.songs[idx], bag0, gs.bagDrawn || 0);
+      if (draw.cat >= 0) break;
+      idx++;
+    }
+    const cat = draw.cat;
+    if (cat < 0) { toast('Plus de chansons dans le paquet', 'error'); return; }
+    const since = gs.jokerSince ?? 1;
+    const joker = Bingo.nextIsJoker(since, gs.jokerEvery);
+    const n = (gs.round?.n || gs.lastRound || 0) + 1;
+    state.bingoSpinning = true;
+    const ok = await _bingoUpdate({
+      round: { n, songIndex: idx, cat, joker, phase: 'spinning', timerEnd: 0, jokerTurn: 0, jokerWinner: '' },
+      answers: null,
+      songIndex: idx + 1,
+      jokerSince: joker ? 0 : since + 1,
+      bag: draw.bag,
+      bagDrawn: draw.drawn,
+    });
+    if (!ok) { state.bingoSpinning = false; return; }
+    _recordHistory(gs.songs[idx].id);
+    _stopBingoVideo();                       // la chanson précédente jouait encore depuis la révélation
+    _spinWheel(cat);
+    if (joker) setTimeout(_jokerSound, SPIN_MS - 400);
+    setTimeout(async () => {
+      state.bingoSpinning = false;
+      await _bingoUpdate({ 'round/phase': 'answering' });
+      _playBingoSong(gs.songs[idx]);
+    }, SPIN_MS);
+  }
+
+  // Page rechargée pendant la roulette
+  async function bingoResume() {
+    const gs = state.gameState;
+    if (!_isBingoHost(gs) || gs.round?.phase !== 'spinning') return;
+    await _bingoUpdate({ 'round/phase': 'answering' });
+    _playBingoSong(gs.songs?.[gs.round.songIndex]);
+  }
+
+  function bingoReplayMusic() {
+    const gs = state.gameState;
+    if (!_isBingoHost(gs) || !gs.round) return;
+    _playBingoSong(gs.songs?.[gs.round.songIndex]);
+    _renderBingo(gs);
+  }
+
+  // Révélation : arrêter la musique (sinon elle continue jusqu'au prochain tour de roulette)
+  function bingoStopMusic() {
+    _stopBingoVideo();
+    if (state.gameState) _renderBingo(state.gameState);
+  }
+
+  // ── Fin de partie (écran de gestion) ──
+
+  // « HITSTER ! » : un seul joueur avec une nouvelle ligne → il gagne ; plusieurs → égalité,
+  // ils continuent seuls (finalists garde leur nombre de lignes à ce moment-là).
+  async function bingoAnnounce() {
+    const gs = state.gameState;
+    if (!_isBingoHost(gs) || gs.status !== 'playing' || gs.round?.phase !== 'revealed') return;
+    const pending = Bingo.pendingWinners(gs.players, gs.finalists);
+    if (!pending.length) return;
+    if (pending.length === 1) {
+      await _bingoUpdate({ status: 'finished', winners: pending, endReason: 'line', finalists: null });
+      return;
+    }
+    const finalists = {};
+    pending.forEach(id => { finalists[id] = Bingo.lineCount(gs.players[id].marks); });
+    if (await _bingoUpdate({ finalists })) toast('Égalité ! Les finalistes continuent seuls');
+  }
+
+  // Grilles ouvertes (révélation) : chaque joueur corrige lui-même sa grille, sans restriction.
+  // Se referment avec le bouton, ou d'elles-mêmes au prochain tour de roulette (nouvelle manche).
+  async function bingoToggleOpen() {
+    const gs = state.gameState;
+    if (!_isBingoHost(gs) || gs.status !== 'playing' || gs.round?.phase !== 'revealed') return;
+    await _bingoUpdate({ 'round/open': !gs.round.open });
+  }
+
+  // Réglages pendant la partie (écran de gestion) : chrono et fréquence des jokers.
+  // Le chrono s'applique au prochain « J'ai fini » qui le lance ; le joker, au prochain tour de roulette.
+  const BINGO_SETTINGS = { answerSec: { min: 5, max: 120, def: 25 }, jokerEvery: { min: 3, max: 50, def: 10 } };
+  async function bingoSetting(key, delta) {
+    const gs = state.gameState;
+    const lim = BINGO_SETTINGS[key];
+    if (!_isBingoHost(gs) || !lim) return;
+    const v = Math.max(lim.min, Math.min(lim.max, (gs[key] || lim.def) + delta));
+    if (v !== gs[key]) await _bingoUpdate({ [key]: v });
+  }
+
+  // ── Correction de l'année en partie (admin, écran de gestion) ──
+  // Corrige la carte de la partie (les ✓ / ✗ se recalculent) et la banque (correction manuelle).
+  function _bingoFixHtml(ctx) {
+    if (state.bingoFixOpen !== ctx.round.n) {
+      return `<button class="btn-year-correct" onclick="App.bingoToggleFix()">Corriger l'année ✎</button>`;
+    }
+    return `<div class="year-correction-form" style="display:flex;">
+        <input type="number" id="bh-fix-input" min="${Game.MIN_YEAR}" max="${new Date().getFullYear()}" value="${ctx.song.year || ''}"
+          onkeydown="if (event.key === 'Enter') App.bingoFixYear()" />
+        <button class="btn-year-confirm" onclick="App.bingoFixYear()">Confirmer</button>
+        <button class="btn-year-correct" onclick="App.bingoToggleFix()">Annuler ✕</button>
+      </div>`;
+  }
+
+  function bingoToggleFix() {
+    const gs = state.gameState;
+    const n = gs?.round?.n;
+    state.bingoFixOpen = state.bingoFixOpen === n ? null : n;
+    _renderBingo(gs);
+  }
+
+  async function bingoFixYear() {
+    const gs = state.gameState;
+    const round = gs?.round;
+    const song = gs?.songs?.[round?.songIndex];
+    if (!_isBingoHost(gs) || !_admin.isAdmin || round?.phase !== 'revealed' || !song) return;
+    const year = parseInt($('bh-fix-input')?.value);
+    const maxY = new Date().getFullYear();
+    if (!year || year < Game.MIN_YEAR || year > maxY) { toast(`Année entre ${Game.MIN_YEAR} et ${maxY}`, 'error'); return; }
+    state.bingoFixOpen = null;
+    if (year === song.year) { _renderBingo(gs); return; }
+    if (await _bingoUpdate({ [`songs/${round.songIndex}/year`]: year })) {
+      _saveYearToBank(song.id, year);
+      toast(`Année corrigée : ${year} (aussi dans la banque)`);
+    }
+  }
+
+  // Fin du paquet sans ligne : le plus de lignes, puis de cases cochées (égalité = co-gagnants)
+  async function bingoEnd() {
+    const gs = state.gameState;
+    if (!_isBingoHost(gs) || gs.status !== 'playing') return;
+    const winners = Bingo.deckLeaders(gs.players, gs.finalists);
+    await _bingoUpdate({ status: 'finished', winners, endReason: 'deck', finalists: null });
+  }
+
+  // Rejouer : mêmes joueurs, nouvelles grilles ; le paquet continue là où il en était
+  async function bingoReplay(face) {
+    const gs = state.gameState;
+    if (!_isBingoHost(gs) || gs.status !== 'finished') return;
+    const changes = {
+      status: 'playing', round: null, answers: null, finalists: null, winners: null, endReason: null,
+      face: face === 'B' ? 'B' : face === 'A' ? 'A' : gs.face,
+      bag: null, bagDrawn: 0,                        // sac de billes neuf
+      gameNo: (gs.gameNo || 1) + 1,
+      lastRound: gs.round?.n || gs.lastRound || 0,   // les numéros de manche continuent (cases cochées, brouillons)
+    };
+    Object.keys(gs.players || {}).forEach(id => {
+      changes[`players/${id}/grid`] = Bingo.makeGrid();
+      changes[`players/${id}/marks`] = null;
+    });
+    await _bingoUpdate(changes);
+  }
+
+  // Fin du paquet : ajouter des chansons des mêmes listes (mêmes %, même plage d'années),
+  // sans reprendre celles déjà dans le paquet.
+  const BINGO_ADD_SONGS = 30;
+  async function bingoAddSongs() {
+    const gs = state.gameState;
+    if (!_isBingoHost(gs) || !gs.deckSel || state.bingoAdding) return;
+    state.bingoAdding = true;
+    _renderBingo(gs);
+    try {
+      const { ref, get } = window._fbImports;
+      const [songsSnap, hist, reset, artistsSnap] = await Promise.all([
+        get(ref(getDb(), 'songs')), get(ref(getDb(), 'history')),
+        get(ref(getDb(), 'historyResetAt')), get(ref(getDb(), 'artists')),
+      ]);
+      const bank = songsSnap.val() || {};
+      const artists = artistsSnap.val() || {};
+      const deck = Array.isArray(gs.songs) ? gs.songs : Object.values(gs.songs || {});
+      const usedIds = new Set(deck.map(s => s?.id));
+      const usedKeys = new Set(deck.map(s => (bank[s?.id] ? Game.songKey(bank[s.id]) : '')));
+      usedKeys.delete('');
+      // Banque sans les chansons déjà jouées dans cette partie (même vidéo ou même chanson)
+      const songsById = {};
+      for (const [id, e] of Object.entries(bank)) {
+        if (!usedIds.has(id) && !usedKeys.has(Game.songKey(e))) songsById[id] = e;
+      }
+      const sel = gs.deckSel;
+      const selection = Array.isArray(sel.selection) ? sel.selection : Object.values(sel.selection || {});
+      const fresh = Game.buildDeck({
+        songsById, selection, minYear: sel.minYear || Game.MIN_YEAR, maxYear: sel.maxYear || 2100,
+        history: hist.val() || {}, historyResetAt: reset.val() || 0, max: BINGO_ADD_SONGS,
+      }).songs;
+      if (!fresh.length) { toast('Toutes les chansons de ces listes sont déjà dans le paquet', 'error'); return; }
+      fresh.forEach(s => { s.type = Game.artistInfo(bank[s.id] || {}, artists).type; });
+      const changes = {};
+      fresh.forEach((s, k) => { changes[`songs/${deck.length + k}`] = s; });
+      if (await _bingoUpdate(changes)) toast(`${fresh.length} chanson${fresh.length > 1 ? 's' : ''} ajoutée${fresh.length > 1 ? 's' : ''}`);
+    } catch (e) {
+      console.error('Ajout de chansons impossible :', e);
+      toast('Ajout de chansons impossible', 'error');
+    } finally {
+      state.bingoAdding = false;
+      if (state.gameState) _renderBingo(state.gameState);
+    }
+  }
+
+  async function bingoReveal() {
+    const gs = state.gameState;
+    if (!_isBingoHost(gs) || gs.round?.phase !== 'answering') return;
+    state.bingoRevealed = gs.round.n;
+    // La musique continue après la révélation : elle s'arrête au prochain tour de roulette ou avec « ⏹ »
+    await _bingoUpdate({ 'round/phase': 'revealed' });
+  }
+
+  // Roulette : le pointeur (en haut) s'arrête au milieu du secteur de la catégorie, ± un peu
+  function _spinWheel(catIndex) {
+    const w = $('bh-wheel');
+    if (!w) return;
+    const step = 360 / Bingo.COLORS.length;
+    const current = state.wheelAngle || 0;
+    const jitter = (Math.random() - 0.5) * step * 0.6;
+    const target = current - (current % 360) + 360 * 5 + (360 - (catIndex * step + step / 2)) + jitter;
+    state.wheelAngle = target;
+    w.style.transition = `transform ${SPIN_MS}ms cubic-bezier(0.15, 0.85, 0.25, 1)`;
+    w.style.transform = `rotate(${target}deg)`;
+  }
+
+  // Son du joker, fabriqué par le navigateur (pas de fichier audio)
+  function _jokerSound() {
+    try {
+      const ac = new (window.AudioContext || window.webkitAudioContext)();
+      [523, 659, 784, 1047, 784, 1047, 1319].forEach((f, i) => {
+        const o = ac.createOscillator();
+        const g = ac.createGain();
+        o.type = 'square';
+        o.frequency.value = f;
+        const t = ac.currentTime + i * 0.11;
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(0.2, t + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.1);
+        o.connect(g).connect(ac.destination);
+        o.start(t);
+        o.stop(t + 0.11);
+      });
+      setTimeout(() => ac.close(), 1500);
+    } catch {}
+  }
+
+  // Fanfare de victoire (jouée avec les confettis, sur tous les appareils, Bingo comme Ligne du temps).
+  // Montée sol-do-mi-sol, puis accord de do majeur tenu. Synthétisée : aucun fichier à charger.
+  function _victorySound() {
+    try {
+      const ac = new (window.AudioContext || window.webkitAudioContext)();
+      ac.resume?.();   // le téléphone a déjà été touché pendant la partie : le son est permis
+      const note = (f, start, dur, type = 'triangle', vol = 0.22) => {
+        const o = ac.createOscillator();
+        const g = ac.createGain();
+        o.type = type;
+        o.frequency.value = f;
+        const t = ac.currentTime + start;
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(vol, t + 0.03);
+        g.gain.setValueAtTime(vol, t + dur * 0.6);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+        o.connect(g).connect(ac.destination);
+        o.start(t);
+        o.stop(t + dur + 0.05);
+      };
+      [392, 523, 659, 784].forEach((f, i) => note(f, i * 0.14, 0.16, 'square', 0.14));   // ta-ta-ta-ta
+      note(659, 0.62, 0.12, 'square', 0.14);
+      [523, 659, 784, 1047].forEach(f => note(f, 0.78, 1.3));                            // taaaa (accord)
+      setTimeout(() => ac.close(), 2600);
+    } catch {}
+  }
+
+  // Musique : lecteur YouTube caché sur l'écran de gestion
+  function _playBingoSong(song) {
+    _stopBingoVideo();
+    if (!song?.id) return;
+    const wrap = $('bingo-yt');
+    if (window.YT?.Player) {
+      wrap.innerHTML = '<div id="bingo-yt-frame"></div>';
+      state.bingoYt = new YT.Player('bingo-yt-frame', {
+        videoId: song.id, width: '100%', height: '100%',
+        playerVars: { autoplay: 1, start: SONG_START_SEC, rel: 0, playsinline: 1 },
+        events: { onError: e => _onBingoVideoError(song.id, e.data) },
+      });
+    } else {
+      wrap.innerHTML = `<iframe allow="autoplay; encrypted-media"
+        src="https://www.youtube.com/embed/${encodeURIComponent(song.id)}?autoplay=1&start=${SONG_START_SEC}&rel=0"></iframe>`;
+    }
+    state.bingoMusicOn = true;
+  }
+
+  function _stopBingoVideo() {
+    try { state.bingoYt?.destroy(); } catch {}
+    state.bingoYt = null;
+    state.bingoMusicOn = false;
+    const w = $('bingo-yt');
+    if (w) w.innerHTML = '';
+  }
+
+  // Vidéo refusée par le lecteur : chanson suivante, avec la même catégorie
+  function _onBingoVideoError(videoId, code) {
+    if (![100, 101, 150].includes(code)) return;
+    const gs = state.gameState;
+    const round = gs?.round;
+    if (!round || round.phase !== 'answering' || gs.songs?.[round.songIndex]?.id !== videoId) return;
+    const reason = code === 100 ? 'introuvable ou privée' : 'lecture interdite sur les autres sites';
+    if (_admin.isAdmin) _markUnplayable(videoId, `refusée par le lecteur : ${reason}`);
+    const cat = Bingo.categories(gs.face, gs.pivot)[round.cat];
+    let idx = gs.songIndex || 0;
+    while (idx < gs.songs.length && !Bingo.canAsk(cat, gs.songs[idx])) idx++;
+    if (idx >= gs.songs.length) { toast('Vidéo non disponible, et plus de chansons', 'error'); return; }
+    toast(`Vidéo non disponible (${reason}) : chanson suivante`, 'error');
+    _bingoUpdate({ 'round/songIndex': idx, songIndex: idx + 1 }).then(ok => {
+      if (ok) { _recordHistory(gs.songs[idx].id); _playBingoSong(gs.songs[idx]); }
+    });
+  }
+
+  // ── Téléphone du joueur ──
+
+  function _renderBingoPlayer(gs, ctx) {
+    const { cats, round, cat, answers } = ctx;
+    const me = gs.players?.[state.myId];
+    if (!me) {
+      $('bingo-me').innerHTML = '<p class="lib-hint">Tu n\'es pas inscrit à cette partie.</p>';
+      ['bp-status', 'bp-answer', 'bp-reveal', 'bp-bonus', 'bingo-grid', 'bingo-legend-player'].forEach(id => { $(id).innerHTML = ''; });
+      return;
+    }
+    const mine = answers[state.myId];
+    $('bp-host-away').innerHTML = gs.hostOnline === false
+      ? `<div class="bp-host-away">⚠ L'écran de gestion est déconnecté. La partie reprendra à son retour.</div>` : '';
+    $('bingo-me').innerHTML = `<span class="pr-dot" style="background:${me.color}"></span>${esc(me.name)}
+      <span class="bb-count">${Bingo.markCount(me.marks)} / ${Bingo.CELLS}</span>`;
+
+    // Nouvelle manche : on oublie le brouillon
+    if (round && state.bingoDraftRound !== round.n) {
+      state.bingoDraftRound = round.n;
+      state.bingoDraft = '';
+      state.bingoBonusOpen = false;
+    }
+    // Joker annoncé : le téléphone vibre (une fois)
+    if (round?.joker && round.phase === 'answering' && state.bingoBuzzed !== round.n) {
+      state.bingoBuzzed = round.n;
+      try { navigator.vibrate?.([120, 60, 120, 60, 240]); } catch {}
+    }
+
+    // Bandeau
+    let status = '';
+    if (!round) status = '<p class="bp-wait">En attente de la roulette…</p>';
+    else if (round.phase === 'spinning') status = '<p class="bp-wait">🎡 La roulette tourne…</p>';
+    else {
+      status = _bingoCatHtml(cat, round.joker, false);
+      if (round.phase === 'answering') {
+        status += `<div class="bingo-timer"></div>`;
+        if (round.joker) status += `<p class="bp-hint">Le plus rapide qui a bon coche n'importe quelle case !</p>`;
+      }
+    }
+    // Égalité : seuls les finalistes continuent, les autres regardent
+    const active = _bingoIsActive(gs);
+    if (gs.finalists) {
+      const names = Bingo.activeIds(gs.players, gs.finalists).map(id => esc(gs.players[id].name)).join(', ');
+      status = (active
+        ? `<div class="bp-tie">⚔ Égalité ! Complète une nouvelle ligne pour gagner.</div>`
+        : `<div class="bp-tie">⚔ Égalité entre ${names} : ils continuent seuls. Tu regardes 👀</div>`) + status;
+    }
+    if (round?.phase === 'revealed' && round.open && active) {
+      status = `<div class="bp-open">🔓 Grilles ouvertes : corrige ta grille.<br><small>Touche une case pour ajouter ou retirer une croix.</small></div>` + status;
+    }
+    $('bp-status').innerHTML = status;
+
+    // Zone de réponse : redessinée seulement quand l'étape change (la saisie en cours reste)
+    const viewKey = round ? `${round.n}|${round.phase}|${mine?.finishedAt ? 1 : 0}|${active ? 1 : 0}` : 'none';
+    if (state.bingoView !== viewKey) {
+      state.bingoView = viewKey;
+      $('bp-answer').innerHTML = active ? _bingoAnswerZoneHtml(gs, ctx, mine) : '';
+      const input = $('bp-input');
+      if (input && round?.phase === 'answering') input.focus();
+    }
+
+    // Révélation
+    const pending = round?.phase === 'revealed' ? Bingo.pendingWinners(gs.players, gs.finalists) : [];
+    $('bp-reveal').innerHTML = round?.phase === 'revealed'
+      ? _bingoTruthHtml(ctx, gs) + (active ? _bingoMarkHelpHtml(gs, ctx, me, mine) : '') +
+        (pending.length ? `<p class="bh-line">🎉 Ligne complète : ${pending.map(id => esc(gs.players[id].name)).join(', ')} !</p>` : '')
+      : '';
+    $('bp-bonus').innerHTML = _bingoBonusHtml(gs, ctx, me, mine);
+
+    // Grille : petite pendant qu'on répond (plus de place pour écrire), grande pour cocher
+    const answering = round && round.phase !== 'revealed';
+    const grid = $('bingo-grid');
+    grid.className = 'bingo-grid ' + (answering ? 'small' : 'big');
+    const canTap = round?.phase === 'revealed' ? i => _bingoCanTap(gs, ctx, me, i) : null;
+    grid.innerHTML = _bingoGridHtml(me.grid, me.marks, cats, {
+      labels: !answering, roundN: round?.n, canTap,
+      tap: round?.phase === 'revealed' ? 'bingoTapCell' : null,
+    });
+    $('bingo-legend-player').innerHTML = _bingoLegendHtml(cats, round && round.phase !== 'spinning' ? round.cat : -1);
+  }
+
+  function _bingoAnswerZoneHtml(gs, ctx, mine) {
+    const { round, cat, song } = ctx;
+    if (!round || round.phase === 'spinning' || !cat) return '';
+    if (round.phase === 'revealed' || mine?.finishedAt) {
+      let hint = '', verdict = '';
+      if (round.phase === 'revealed' && !mine) {
+        // Pas de réponse : même présentation qu'une mauvaise réponse
+        return `<div class="bp-my empty ko">Pas de réponse</div><div class="bp-check ko">⏳ Trop lent</div>`;
+      }
+      if (round.phase === 'revealed' && mine) {
+        const check = Bingo.checkAnswer(cat, song, gs.pivot, mine.value);
+        verdict = check === true ? ' ok' : check === false ? ' ko' : '';
+        hint = check === true ? '<div class="bp-check ok">✓ Bonne réponse</div>'
+          : check === false ? '<div class="bp-check ko">✗ Pas cette fois</div>'
+          : '<div class="bp-check">Montre ta réponse : les autres jugent !</div>';
+      } else if (mine) {
+        hint = '<div class="bp-check">Réponse verrouillée. En attente des autres…</div>';
+      }
+      return `<div class="bp-my${mine ? verdict : ' empty'}">${esc(mine ? _answerLabel(cat, mine.value) : 'Pas de réponse')}</div>${hint}`;
+    }
+    const draft = state.bingoDraft || '';
+    let field = '';
+    if (cat.answer === 'text') {
+      field = `<textarea id="bp-input" class="bp-text" rows="2" maxlength="80" placeholder="${cat.id === 'title' ? 'Titre de la chanson…' : 'Artiste ou groupe…'}"
+        oninput="App.bingoSetDraft(this.value)">${esc(draft)}</textarea>`;
+    } else if (cat.answer === 'year') {
+      field = `<input id="bp-input" class="bp-year" type="number" inputmode="numeric" min="${Game.MIN_YEAR}" max="2100" placeholder="Année"
+        value="${esc(draft)}" oninput="App.bingoSetDraft(this.value)" />`;
+    } else {
+      const choices = cat.answer === 'decade'
+        ? Bingo.decadesOf(gs.songs).map(d => ({ v: String(d), label: Bingo.decadeLabel(d) }))
+        : cat.choices.map(c => ({ v: c, label: c }));
+      field = `<div class="bp-choices${choices.length > 2 ? ' many' : ''}">${choices.map(c =>
+        `<button class="bp-choice${draft === c.v ? ' sel' : ''}" data-v="${esc(c.v)}" onclick="App.bingoChoose('${esc(c.v)}')">${esc(c.label)}</button>`).join('')}</div>`;
+    }
+    return `${field}<button class="btn-primary bp-done" onclick="App.bingoFinish()">J'ai fini ✋</button>`;
+  }
+
+  // Qu'est-ce que je peux cocher ? (révélation)
+  // Le joueur joue-t-il encore ? (égalité : seuls les finalistes continuent)
+  function _bingoIsActive(gs) {
+    return Bingo.activeIds(gs.players, gs.finalists).includes(state.myId);
+  }
+
+  function _bingoCanTap(gs, ctx, me, i) {
+    const { round } = ctx;
+    if (!_bingoIsActive(gs)) return false;
+    if (round.open) return true;                                          // grilles ouvertes : tout est permis
+    const marks = me.marks || {};
+    if (Object.values(marks).some(v => v === round.n)) return false;   // déjà une case pour cette chanson
+    if (round.joker) return _jokerWinner(ctx) === state.myId && Bingo.canMark(me.grid, marks, i, round.cat, true);
+    // Il faut une réponse, et qu'elle ne soit pas fausse quand le jeu peut juger (null = les joueurs jugent)
+    return !!ctx.answers[state.myId] && _bingoCheckOf(ctx, state.myId) !== false && Bingo.canMark(me.grid, marks, i, round.cat, false);
+  }
+
+  function _bingoMarkHelpHtml(gs, ctx, me, mine) {
+    const { round, cat } = ctx;
+    if (round.open) return '';                                             // bandeau « Grilles ouvertes » en haut
+    const markedNow = Object.values(me.marks || {}).some(v => v === round.n);
+    if (markedNow) return `<p class="bp-hint">Case cochée ✓ (touche-la pour l'annuler)</p>`;
+    if (round.joker) {
+      const name = id => esc(gs.players?.[id]?.name || '?');
+      const jw = _jokerWinner(ctx);
+      if (jw === state.myId) return `<p class="bp-hint strong">🃏 Joker gagné ! Coche <b>n'importe quelle case</b>.</p>`;
+      if (jw) return `<p class="bp-hint">🃏 ${name(jw)} a gagné le joker.</p>`;
+      const cand = _jokerCandidate(ctx);
+      if (cand === state.myId) {
+        return `<div class="bp-joker-ask"><p class="bp-hint strong">🃏 C'est à toi : as-tu la bonne réponse ?</p>
+          <div class="bp-choices"><button class="bp-choice ok" onclick="App.bingoJoker(true)">✓ J'ai bon</button>
+          <button class="bp-choice ko" onclick="App.bingoJoker(false)">✗ Raté</button></div></div>`;
+      }
+      if (cand) return `<p class="bp-hint">🃏 ${name(cand)} vérifie sa réponse…</p>`;
+      return `<p class="bp-hint">🃏 Personne n'a gagné le joker.</p>`;
+    }
+    if (!mine) return `<p class="bp-hint">Pas de réponse pour cette chanson.</p>`;
+    const check = _bingoCheckOf(ctx, state.myId);
+    if (check === false) return `<p class="bp-hint">Pas de case à cocher pour cette chanson.</p>`;
+    if (check === true) return `<p class="bp-hint strong">Coche une case <span class="b-sq" style="--cat:${cat.color}" title="${esc(cat.label)}"></span></p>`;
+    return `<p class="bp-hint">Tu as bon ? Coche une case <span class="b-sq" style="--cat:${cat.color}" title="${esc(cat.label)}"></span></p>`;
+  }
+
+  // Année exacte (± 2 / ± 4) : retirer une croix à un adversaire, une fois par chanson.
+  // Règle officielle (face A), désactivée pour l'instant à la demande de l'utilisateur :
+  // mettre true pour la réactiver (bouton 🎯 sur le téléphone à la révélation).
+  const BINGO_EXACT_BONUS = false;
+
+  function _bingoBonusAllowed(gs, ctx, mine) {
+    if (!BINGO_EXACT_BONUS) return false;
+    const { round, cat, song } = ctx;
+    return round?.phase === 'revealed' && !!mine && Bingo.isExactBonus(cat, song, mine.value) && !round.bonus?.[state.myId];
+  }
+
+  function _bingoBonusHtml(gs, ctx, me, mine) {
+    if (!_bingoBonusAllowed(gs, ctx, mine)) return '';
+    if (!state.bingoBonusOpen) {
+      return `<button class="btn-secondary bp-bonus-btn" onclick="App.bingoBonus()">🎯 Année exacte ! Retirer une croix à un adversaire</button>`;
+    }
+    const others = ctx.players.filter(p => p.id !== state.myId);
+    const boards = others.map(p => Bingo.markCount(p.marks)
+      ? `<div class="bingo-board">
+          <div class="bb-name"><span class="pr-dot" style="background:${p.color}"></span>${esc(p.name)}</div>
+          <div class="bingo-grid mini tappable">${p.grid.map((c, i) => Bingo.isMarked(p.marks, i)
+            ? `<div class="bg-cell marked can" style="--cat:${ctx.cats[c].color}" onclick="App.bingoRemove('${p.id}', ${i})"><span class="bg-x">✕</span></div>`
+            : `<div class="bg-cell" style="--cat:${ctx.cats[c].color}"></div>`).join('')}</div>
+        </div>` : '').join('');
+    return `<p class="bp-hint strong">🎯 Touche la croix à retirer :</p>
+      <div class="bingo-boards">${boards || '<p class="lib-hint">Personne n\'a encore de croix.</p>'}</div>
+      <button class="btn-secondary songs-small" onclick="App.bingoBonus()">Annuler</button>`;
+  }
+
+  // Chrono (écran de gestion et téléphones) et envoi automatique à la fin du temps
+  function _bingoStartTick() {
+    if (state.bingoTickId) return;
+    state.bingoTickId = setInterval(() => {
+      const gs = state.gameState;
+      if (gs?.mode !== 'bingo' || gs.status !== 'playing') {
+        clearInterval(state.bingoTickId);
+        state.bingoTickId = null;
+        return;
+      }
+      const round = gs.round;
+      if (round?.phase !== 'answering') return;
+      let text = 'Le chrono démarre au premier « J\'ai fini »';
+      let urgent = false;
+      if (round.timerEnd) {
+        const secs = Math.max(0, Math.ceil((round.timerEnd - _serverNow()) / 1000));
+        text = `⏱ ${secs}`;
+        urgent = secs <= 5;
+        // Temps écoulé : on envoie ce qui est écrit, même sans « J'ai fini »
+        if (secs === 0 && !_isBingoHost(gs) && state.bingoAutoSent !== round.n && !gs.answers?.[state.myId]) {
+          state.bingoAutoSent = round.n;
+          if (String(state.bingoDraft || '').trim()) bingoFinish();
+        }
+      }
+      document.querySelectorAll('.bingo-timer').forEach(el => {
+        el.textContent = text;
+        el.classList.toggle('urgent', urgent);
+        el.classList.toggle('running', !!round.timerEnd);
+      });
+      if (_isBingoHost(gs)) _bingoHostAuto(gs);
+    }, 250);
+  }
+
+  function bingoSetDraft(v) { state.bingoDraft = v; }
+
+  function bingoChoose(v) {
+    state.bingoDraft = v;
+    document.querySelectorAll('#bp-answer .bp-choice').forEach(b => b.classList.toggle('sel', b.dataset.v === v));
+  }
+
+  async function bingoFinish() {
+    const gs = state.gameState;
+    const round = gs?.round;
+    if (!round || round.phase !== 'answering' || gs.answers?.[state.myId]?.finishedAt || !_bingoIsActive(gs)) return;
+    const cat = Bingo.categories(gs.face, gs.pivot)[round.cat];
+    const v = String(state.bingoDraft ?? '').trim();
+    if (!v) { toast('Écris ou choisis ta réponse d\'abord', 'error'); return; }
+    if (cat.answer === 'year' && !(Number(v) >= Game.MIN_YEAR && Number(v) <= 2100)) { toast('Écris une année, par exemple 1984', 'error'); return; }
+    const { serverTimestamp } = window._fbImports;
+    await _bingoUpdate({ [`answers/${state.myId}`]: { value: v.slice(0, 80), finishedAt: serverTimestamp() } });
+  }
+
+  async function bingoTapCell(i) {
+    const gs = state.gameState;
+    const round = gs?.round;
+    const me = gs?.players?.[state.myId];
+    if (!round || round.phase !== 'revealed' || !me || !_bingoIsActive(gs)) return;
+    const marks = me.marks || {};
+    const path = `players/${state.myId}/marks/${i}`;
+    if (round.open) {
+      // Grilles ouvertes : on ajoute ou retire n'importe quelle croix. Une croix de correction vaut
+      // -n (et non n) : elle ne compte pas comme « la case de cette chanson » une fois les grilles fermées.
+      if (Bingo.isMarked(marks, i)) { await _bingoUpdate({ [path]: null }); return; }
+      const ok = await _bingoUpdate({ [path]: -round.n });
+      if (ok && Bingo.lineCount({ ...marks, [i]: -round.n }) > Bingo.lineCount(marks)) {
+        toast('🎉 Ligne complète ! Crie « HITSTER ! »');
+        try { navigator.vibrate?.([200, 80, 200, 80, 400]); } catch {}
+      }
+      return;
+    }
+    if (marks[i] === round.n) { await _bingoUpdate({ [path]: null }); return; }   // annuler
+    if (Object.values(marks).some(v => v === round.n)) { toast('Une seule case par chanson (touche ta case pour l\'annuler)', 'error'); return; }
+    const ctx = _bingoCtx(gs);
+    if (round.joker && _jokerWinner(ctx) !== state.myId) { toast('Pendant un joker, seul le gagnant coche une case', 'error'); return; }
+    if (!round.joker && !ctx.answers[state.myId]) { toast('Pas de réponse pour cette chanson', 'error'); return; }
+    if (!round.joker && _bingoCheckOf(ctx, state.myId) === false) { toast('Mauvaise réponse : pas de case cette fois', 'error'); return; }
+    if (!_bingoCanTap(gs, ctx, me, i)) {
+      toast(Bingo.isMarked(marks, i) ? 'Case déjà cochée' : `Choisis une case « ${ctx.cat.label} »`, 'error');
+      return;
+    }
+    const ok = await _bingoUpdate({ [path]: round.n });
+    if (ok && Bingo.lineCount({ ...marks, [i]: round.n }) > Bingo.lineCount(marks)) {
+      toast('🎉 Ligne complète ! Crie « HITSTER ! »');
+      try { navigator.vibrate?.([200, 80, 200, 80, 400]); } catch {}
+    }
+  }
+
+  // Joker : le joueur dont c'est le tour dit s'il a bon (sinon, au suivant dans l'ordre)
+  async function bingoJoker(correct) {
+    const gs = state.gameState;
+    const round = gs?.round;
+    if (!round?.joker || round.phase !== 'revealed' || round.jokerWinner) return;
+    const ctx = _bingoCtx(gs);
+    if (_jokerCandidate(ctx) !== state.myId) return;   // null pour une catégorie que le jeu juge lui-même
+    await _bingoUpdate(correct ? { 'round/jokerWinner': state.myId } : { 'round/jokerTurn': (round.jokerTurn || 0) + 1 });
+  }
+
+  function bingoBonus() {
+    state.bingoBonusOpen = !state.bingoBonusOpen;
+    _renderBingo(state.gameState);
+  }
+
+  async function bingoRemove(playerId, cell) {
+    const gs = state.gameState;
+    const ctx = _bingoCtx(gs);
+    if (!_bingoBonusAllowed(gs, ctx, ctx.answers[state.myId]) || playerId === state.myId) return;
+    if (!Bingo.isMarked(gs.players?.[playerId]?.marks, cell)) return;
+    state.bingoBonusOpen = false;
+    const ok = await _bingoUpdate({
+      [`players/${playerId}/marks/${cell}`]: null,
+      [`round/bonus/${state.myId}`]: true,
+    });
+    if (ok) toast(`Croix retirée à ${gs.players[playerId].name}`);
+  }
+
   // ── Choix des listes (création de partie) ──────────────────
   // Les chansons viennent de la bibliothèque (Firebase) : plus de clé API
   // ni de lien YouTube à la création. Voir Game.buildDeck pour le tirage.
 
   const CREATE_PREFS_KEY = 'hitster_create_prefs';
-  let _createData = { playlists: {}, songs: {}, history: {}, historyResetAt: 0 };
+  let _createData = { playlists: {}, songs: {}, history: {}, historyResetAt: 0, artists: {} };
 
   function _extractPlaylistId(rawUrl) {
     try {
@@ -322,11 +1515,13 @@ const App = (() => {
     await initFirebase();
     try {
       const { ref, get } = window._fbImports;
-      const [pl, songs, hist, reset] = await Promise.all([
+      const [pl, songs, hist, reset, artists] = await Promise.all([
         get(ref(getDb(), 'playlists')), get(ref(getDb(), 'songs')),
         get(ref(getDb(), 'history')), get(ref(getDb(), 'historyResetAt')),
+        get(ref(getDb(), 'artists')),
       ]);
-      _createData = { playlists: pl.val() || {}, songs: songs.val() || {}, history: hist.val() || {}, historyResetAt: reset.val() || 0 };
+      _createData = { playlists: pl.val() || {}, songs: songs.val() || {}, history: hist.val() || {},
+        historyResetAt: reset.val() || 0, artists: artists.val() || {} };
     } catch (e) {
       console.error('Lecture de la bibliothèque impossible :', e);
       $('create-playlists').innerHTML = '<p class="lib-hint">Impossible de lire les listes. Réessaie plus tard.</p>';
@@ -351,7 +1546,7 @@ const App = (() => {
 
     $('create-playlists').innerHTML = ids.map(id => {
       const p = _createData.playlists[id];
-      const n = Game.countAvailable(_createData.songs, [id], 1900, 2100);
+      const n = Game.countAvailable(_createData.songs, [id], Game.MIN_YEAR, 2100);
       return `
         <div class="create-pl-row">
           <label class="create-pl-check">
@@ -371,7 +1566,7 @@ const App = (() => {
     const pctOf = id => parseInt(document.querySelector(`.create-pl-pct[data-id="${id}"]`)?.value) || null;
     const selection = Array.from(document.querySelectorAll('.create-pl-box:checked'))
       .map(box => ({ id: box.dataset.id, pct: pctOf(box.dataset.id) }));
-    const minYear = parseInt($('opt-min-year').value) || 1900;
+    const minYear = parseInt($('opt-min-year').value) || Game.MIN_YEAR;
     const maxYear = parseInt($('opt-max-year').value) || _defaultMaxYear();
     return { selection, minYear, maxYear };
   }
@@ -428,6 +1623,7 @@ const App = (() => {
 
   // ── Create game ────────────────────────────────────────────
   async function createGame() {
+    if (_gameKind() === 'bingo') { await _createBingoGame(); return; }
     const name = $('host-name').value.trim();
     const mode = document.querySelector('input[name="game-mode"]:checked')?.value || 'multi';
     _rememberName(name);
@@ -586,6 +1782,7 @@ const App = (() => {
 
   function onStateUpdate(gs) {
     const currentScreen = document.querySelector('.screen.active')?.id;
+    if (gs.mode === 'bingo') { _onBingoState(gs, currentScreen); return; }
     // Mon propre résultat à l'écran (avec « Continuer ») — pas celui d'un autre joueur affiché en spectateur
     const inResultPhase = $('phase-result')?.style.display !== 'none' && state.ownResult;
 
@@ -650,7 +1847,9 @@ const App = (() => {
 
   // ── Lobby render ───────────────────────────────────────────
   function renderLobby(gs) {
-    const players = Object.values(gs.players).sort((a, b) => a.joinedAt - b.joinedAt);
+    const players = Object.values(gs.players || {}).sort((a, b) => a.joinedAt - b.joinedAt);
+    if (gs.mode === 'bingo') { _renderBingoLobby(gs, players); return; }
+    $('lobby-waiting').textContent = "En attente d'autres joueurs…";
     $('lobby-players').innerHTML = players.map(p => `
       <div class="player-row">
         <div class="pr-dot" style="background:${p.color}"></div>
@@ -679,6 +1878,7 @@ const App = (() => {
   // ── Start game (host only) ─────────────────────────────────
   async function startGame() {
     if (!state.gameCode) return;
+    if (state.gameState?.mode === 'bingo') { await _startBingoGame(); return; }
     waitForFirebase(async () => {
       const { ref, update } = window._fbImports;
       const db = getDb();
@@ -1390,7 +2590,7 @@ const App = (() => {
 
   function applyYearCorrection() {
     const newYear = parseInt($('year-correction-input').value);
-    if (!newYear || newYear < 1950 || newYear > new Date().getFullYear()) {
+    if (!newYear || newYear < Game.MIN_YEAR || newYear > new Date().getFullYear()) {
       toast('Année invalide', 'error'); return;
     }
 
@@ -1491,6 +2691,7 @@ const App = (() => {
   // ── Win screen ─────────────────────────────────────────────
   // Pluie de confettis (CSS : .confetti-layer / .confetti), retirée après 6 s
   function _confetti() {
+    _victorySound();
     const colors = [...Game.PLAYER_COLORS, '#8b5cff', '#ff3d9a', '#ffd166'];
     const layer = document.createElement('div');
     layer.className = 'confetti-layer';
@@ -1569,6 +2770,10 @@ const App = (() => {
     if (previous?.thumb) entry.thumb = previous.thumb;
     if (previous?.excluded) entry.excluded = true;
     if (previous?.unplayable) entry.unplayable = previous.unplayable;
+    // Corrections faites par import : titre, artiste, solo/groupe propre à la chanson
+    if (previous?.fixTitle) entry.fixTitle = previous.fixTitle;
+    if (previous?.fixArtist) entry.fixArtist = previous.fixArtist;
+    if (previous?.type) entry.type = previous.type;
     return entry;
   }
 
@@ -2120,7 +3325,7 @@ const App = (() => {
     const row = _checkRows.find(r => r.n === n);
     const year = parseInt($('sc-year-' + n)?.value);
     const maxY = new Date().getFullYear();
-    if (!row || !year || year < 1900 || year > maxY) { toast(`Année entre 1900 et ${maxY}`, 'error'); return; }
+    if (!row || !year || year < Game.MIN_YEAR || year > maxY) { toast(`Année entre ${Game.MIN_YEAR} et ${maxY}`, 'error'); return; }
     try {
       const entry = _manualEntry(_songFromEntry(row.entry), row.entry, year);
       await _saveEntry(row.id, entry);
@@ -2159,10 +3364,12 @@ const App = (() => {
           <span class="imp-name">${name}</span><span class="imp-msg">⚠ ${esc(it.error)}</span></div>`;
       }
       const current = it.entry.year || '—';
-      const same = it.entry.year === it.year && it.entry.source === 'manual';
+      const changes = _importChanges(it);
+      const same = it.entry.year === it.year && it.entry.source === 'manual' && !changes.length;
       return `<label class="imp-row${it.uncertain ? ' imp-uncertain' : ''}">
           <input type="checkbox" class="imp-check" data-i="${i}" ${it.uncertain || same ? '' : 'checked'} onchange="App.updateImportCount()" />
-          <span class="imp-name">${name}${it.comment && info ? `<span class="imp-comment"> · ${esc(it.comment)}</span>` : ''}</span>
+          <span class="imp-name">${name}${it.comment && info ? `<span class="imp-comment"> · ${esc(it.comment)}</span>` : ''}${
+            changes.length ? `<span class="imp-changes">${changes.map(esc).join(' · ')}</span>` : ''}</span>
           <span class="imp-years">${current} → <b>${it.year}</b>${it.uncertain ? ' <span class="imp-q">?</span>' : ''}</span>
           ${same ? '<span class="imp-msg">déjà corrigée</span>' : ''}
         </label>`;
@@ -2170,6 +3377,15 @@ const App = (() => {
     box.innerHTML = `<div class="imp-list">${rows}</div>
       <button class="btn-primary imp-apply" id="lib-import-apply" onclick="App.applyImport()"></button>`;
     updateImportCount();
+  }
+
+  // Ce qu'une ligne d'import change en plus de l'année (titre, artiste, solo/groupe)
+  function _importChanges(it) {
+    const e = it.entry, info = Game.displayInfo(e), out = [];
+    if (it.title && it.title !== info.title) out.push(`titre → ${it.title}`);
+    if (it.artist && it.artist !== info.artist) out.push(`artiste → ${it.artist}`);
+    if (it.type && it.type !== e.type) out.push(it.type === 'solo' ? '👤 Solo' : '👥 Groupe');
+    return out;
   }
 
   function updateImportCount() {
@@ -2189,6 +3405,9 @@ const App = (() => {
       if (!prev) continue;
       try {
         const entry = _manualEntry(_songFromEntry(prev), prev, it.year);
+        if (it.type) entry.type = it.type;
+        if (it.title) entry.fixTitle = it.title;
+        if (it.artist) entry.fixArtist = it.artist;
         await _saveEntry(it.id, entry);
         _libSongs[it.id] = entry;
         done++;
@@ -2256,7 +3475,7 @@ const App = (() => {
 
     const actions = _admin.isAdmin && status !== 'searching'
       ? `<div class="sc-correct">
-           <input type="number" id="sc-year-${row.n}" min="1900" max="${new Date().getFullYear()}" placeholder="Année" value="${e.source === 'manual' ? e.year : ''}" />
+           <input type="number" id="sc-year-${row.n}" min="${Game.MIN_YEAR}" max="${new Date().getFullYear()}" placeholder="Année" value="${e.source === 'manual' ? e.year : ''}" />
            <button class="btn-secondary songs-small" onclick="App.saveManualYear(${row.n})">Corriger</button>
            ${status === 'checkyear' ? `<button class="btn-secondary songs-small" onclick="App.confirmYear(${row.n})">✓ C'est correct</button>` : ''}
            <button class="btn-secondary songs-small" onclick="App.toggleExclude(${row.n})">${e.excluded ? '↩ Réintégrer' : '🚫 Exclure'}</button>
@@ -2319,6 +3538,7 @@ const App = (() => {
     const a = Game.artistInfo(row.entry, _libArtists);
     if (!a.name) return '';
     const why = a.source === 'collab' ? 'collaboration'
+      : a.source === 'song' ? 'propre à cette chanson'
       : a.source === 'manual' ? 'correction manuelle'
       : a.source === 'mb' ? `MusicBrainz${a.rec?.mbName && a.rec.mbName !== a.name ? ' : ' + esc(a.rec.mbName) : ''}${a.rec?.mbType ? ' (' + esc(a.rec.mbType) + ')' : ''}`
       : a.rec?.status === 'notfound' ? 'introuvable sur MB'
@@ -2405,6 +3625,18 @@ const App = (() => {
     const row = _checkRows.find(r => r.n === n);
     if (!row) return;
     const a = Game.artistInfo(row.entry, _libArtists);
+    // Chanson qui a son propre type (import) : on corrige la chanson, pas tout l'artiste
+    if (a.source === 'song') {
+      try {
+        await _multiUpdate({ [`songs/${row.id}/type`]: type });
+        row.entry = _libSongs[row.id] || row.entry;
+        _updateCheckRow(row);
+      } catch (e) {
+        console.error('Enregistrement refusé :', e);
+        toast('Enregistrement refusé : es-tu bien administrateur ?', 'error');
+      }
+      return;
+    }
     if (!a.key) return;
     const rec = {
       ...(a.rec || {}),
@@ -2513,7 +3745,10 @@ const App = (() => {
   return {
     go, showCreate, showJoin, stepWin, startOAuth,
     createGame, joinGame, shareCode, startGame,
-    updateCreateCount,
+    updateCreateCount, onGameKindChange,
+    spinBingo, bingoResume, bingoReplayMusic, bingoReveal,
+    bingoSetDraft, bingoChoose, bingoFinish, bingoTapCell, bingoJoker, bingoBonus, bingoRemove,
+    bingoAnnounce, bingoEnd, bingoReplay, bingoAddSongs, bingoSetting, bingoToggleFix, bingoFixYear, bingoToggleOpen, bingoStopMusic,
     addLocalPlayer, startLocalGame, localReady,
     drawCard, _place, cancelCard,
     toggleYearCorrection, applyYearCorrection, resultNext,

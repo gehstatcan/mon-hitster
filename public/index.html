@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
   <!-- VERSION : augmenter ?v= à chaque déploiement pour forcer le rechargement des fichiers -->
-  <link rel="stylesheet" href="css/style.css?v=2026120202" />
+  <link rel="stylesheet" href="css/style.css?v=2026120316" />
 </head>
 <body>
   <div id="app">
@@ -70,6 +70,7 @@
       <details class="lib-import">
         <summary>📥 Importer des corrections d'années</summary>
         <p class="lib-hint">Une ligne par chanson : <b>identifiant ou lien de la vidéo ; année ; commentaire</b> (facultatif).
+          Forme longue : <b>identifiant ; année ; solo|groupe|- ; titre — artiste</b>, pour corriger aussi le type, le titre et l'artiste.
           Un « ? » après l'année signale une année incertaine : la ligne sera décochée par défaut.
           Rien n'est enregistré avant ta confirmation.</p>
         <textarea id="lib-import-text" rows="7" spellcheck="false"
@@ -101,14 +102,54 @@
           <label class="field-label">Années</label>
           <div class="year-range">
             <span>de</span>
-            <input type="number" id="opt-min-year" value="1900" min="1900" oninput="App.updateCreateCount()" />
+            <input type="number" id="opt-min-year" value="1500" min="1500" oninput="App.updateCreateCount()" />
             <span>à</span>
-            <input type="number" id="opt-max-year" min="1900" oninput="App.updateCreateCount()" />
+            <input type="number" id="opt-max-year" min="1500" oninput="App.updateCreateCount()" />
           </div>
           <div id="create-count" class="create-count"></div>
         </div>
       </div>
       <div class="create-side">
+        <div class="form-section cs-game">
+          <label class="field-label">Jeu</label>
+          <div class="mode-toggle">
+            <label class="mode-opt">
+              <input type="radio" name="game-kind" value="hitster" checked onchange="App.onGameKindChange()" />
+              <span>Ligne du temps</span>
+            </label>
+            <label class="mode-opt">
+              <input type="radio" name="game-kind" value="bingo" onchange="App.onGameKindChange()" />
+              <span>Bingo musical</span>
+            </label>
+          </div>
+        </div>
+        <!-- Réglages du bingo : visibles seulement quand « Bingo musical » est choisi (App.onGameKindChange) -->
+        <div class="form-section cs-bingo" style="display:none;">
+          <label class="field-label">Catégories</label>
+          <div class="mode-toggle">
+            <label class="mode-opt">
+              <input type="radio" name="bingo-face" value="A" checked />
+              <span>Face A · débutants</span>
+            </label>
+            <label class="mode-opt">
+              <input type="radio" name="bingo-face" value="B" />
+              <span>Face B · experts</span>
+            </label>
+          </div>
+          <p class="field-hint bingo-face-hint">A : solo ou groupe, avant/après, ± 4 ans, décennie, ± 2 ans.<br>
+            B : titre, année exacte, artiste, décennie, ± 3 ans.</p>
+          <div class="inline-field">
+            <label class="field-label" for="opt-bingo-sec">Chrono</label>
+            <input type="number" id="opt-bingo-sec" value="25" min="5" max="120" />
+            <span>secondes après le premier « J'ai fini »</span>
+          </div>
+          <div class="inline-field">
+            <label class="field-label" for="opt-bingo-joker">Joker</label>
+            <span>1 chanson sur</span>
+            <input type="number" id="opt-bingo-joker" value="10" min="3" max="50" />
+          </div>
+          <p class="field-hint">Cet appareil sert d'écran de jeu (roulette, musique, chrono). Chaque joueur, toi compris, rejoint avec son téléphone.</p>
+        </div>
         <div class="form-section cs-name">
           <label class="field-label" id="host-name-label" for="host-name">Ton nom</label>
           <!-- Retenu sur l'appareil (App : PLAYER_NAME_KEY) ; contour violet tant qu'il est vide -->
@@ -217,6 +258,51 @@
       <p class="lobby-waiting" id="lobby-waiting">En attente d'autres joueurs…</p>
     </div>
 
+    <!-- ═══ BINGO MUSICAL ═══ -->
+    <!-- Deux vues : écran de gestion (hôte : tablette ou laptop) et téléphone du joueur -->
+    <div id="screen-bingo" class="screen">
+      <div class="screen-header">
+        <button class="back-btn" onclick="App.go('home')">←</button>
+        <span id="bingo-title">Bingo musical</span>
+        <button class="fs-btn fs-btn-game" onclick="App.toggleFullscreen()" title="Plein écran">⛶</button>
+      </div>
+      <!-- Fin de partie (tous les écrans) : « HITSTER ! », gagnant(s), classement, Rejouer -->
+      <div id="bingo-end" class="bingo-end" style="display:none;"></div>
+      <!-- Écran de gestion : roulette, musique (cachée), chrono, révélation, grilles de tous -->
+      <div id="bingo-host" class="bingo-host" style="display:none;">
+        <div class="bingo-stage">
+          <div id="bingo-host-info" class="bingo-host-info"></div>
+          <div class="bh-wheel-wrap">
+            <div class="bh-pointer">▼</div>
+            <div id="bh-wheel" class="bh-wheel"></div>
+          </div>
+          <div id="bh-round" class="bh-round"></div>
+          <!-- Correction d'année (admin), redessinée seulement quand elle s'ouvre ou se ferme -->
+          <div id="bh-fix" class="bh-fix"></div>
+          <div id="bh-actions" class="bh-actions"></div>
+          <div id="bingo-legend-host" class="bingo-legend"></div>
+          <!-- Lecteur YouTube : présent mais caché (on ne doit pas voir le titre) -->
+          <div id="bingo-yt" class="bingo-yt"></div>
+        </div>
+        <div class="bh-side">
+          <div id="bh-answers" class="bh-answers"></div>
+          <div id="bingo-boards" class="bingo-boards"></div>
+        </div>
+      </div>
+      <!-- Téléphone du joueur : catégorie, réponse, « J'ai fini », révélation, grille -->
+      <div id="bingo-player" class="bingo-player" style="display:none;">
+        <div id="bp-host-away"></div>
+        <div id="bingo-me" class="bingo-me"></div>
+        <div id="bp-status" class="bp-status"></div>
+        <!-- Zone de réponse : redessinée seulement à chaque nouvelle étape (pour ne pas effacer la saisie) -->
+        <div id="bp-answer" class="bp-answer"></div>
+        <div id="bp-reveal" class="bp-reveal"></div>
+        <div id="bp-bonus" class="bp-bonus"></div>
+        <div id="bingo-grid" class="bingo-grid big"></div>
+        <div id="bingo-legend-player" class="bingo-legend"></div>
+      </div>
+    </div>
+
     <!-- ═══ JOIN ═══ -->
     <div id="screen-join" class="screen">
       <div class="screen-header">
@@ -315,7 +401,7 @@
         <div class="year-correction-wrap" id="year-correction-wrap" style="display:none;">
           <button class="btn-year-correct" id="btn-year-correct" onclick="App.toggleYearCorrection()">Corriger l'année ✎</button>
           <div class="year-correction-form" id="year-correction-form" style="display:none;">
-            <input type="number" id="year-correction-input" min="1950" max="2025" placeholder="ex. 1987" />
+            <input type="number" id="year-correction-input" min="1500" max="2100" placeholder="ex. 1987" />
             <button class="btn-year-confirm" onclick="App.applyYearCorrection()">Confirmer</button>
           </div>
         </div>
@@ -346,14 +432,15 @@
   <!-- Firebase SDK -->
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
-    import { getDatabase, ref, set, get, update, onValue, push, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
+    import { getDatabase, ref, set, get, update, onValue, push, serverTimestamp, onDisconnect } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
     import { getAuth, signInAnonymously, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signOut } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
-    window._fbImports = { initializeApp, getDatabase, ref, set, get, update, onValue, push, serverTimestamp,
+    window._fbImports = { initializeApp, getDatabase, ref, set, get, update, onValue, push, serverTimestamp, onDisconnect,
                           getAuth, signInAnonymously, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signOut };
   </script>
-  <script src="js/firebase-config.js?v=2026120202"></script>
-  <script src="js/youtube.js?v=2026120202"></script>
-  <script src="js/game.js?v=2026120202"></script>
-  <script src="js/app.js?v=2026120202"></script>
+  <script src="js/firebase-config.js?v=2026120316"></script>
+  <script src="js/youtube.js?v=2026120316"></script>
+  <script src="js/game.js?v=2026120316"></script>
+  <script src="js/bingo.js?v=2026120316"></script>
+  <script src="js/app.js?v=2026120316"></script>
 </body>
 </html>

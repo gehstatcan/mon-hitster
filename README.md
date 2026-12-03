@@ -67,6 +67,8 @@ Accueil → **🔑 Connexion admin** → **📚 Bibliothèque**.
 - **Renommer**, **Supprimer** (les chansons et leurs années restent dans la banque).
 - **Chansons** : vérifier les années, **Corriger** à la main, **🚫 Exclure** une chanson,
   **Reprendre les échecs** (MusicBrainz indisponible) et **Relancer les introuvables**.
+- **📥 Importer des corrections d'années** : coller une ligne par chanson, vérifier l'aperçu, puis appliquer
+  (voir plus bas).
 - **Effacer l'historique des parties**.
 - **Pays des joueurs** (CA par défaut) : sert à repérer les vidéos bloquées dans ce pays.
 
@@ -104,7 +106,8 @@ l'administrateur, marque la chanson « non jouable ». Une vidéo dont le son a 
 3. Entrer son nom.
 4. **Cocher une ou plusieurs listes**. Un % est facultatif : les listes sans % se partagent le reste,
    et si aucun % n'est donné, les chansons sont tirées au hasard parmi toutes les listes cochées.
-5. Choisir la **plage d'années** (par défaut de 1900 à l'année courante : toutes les chansons).
+5. Choisir la **plage d'années** (par défaut de 1500 à l'année courante : toutes les chansons,
+   musique classique comprise, datée de sa composition).
 6. Régler les options : cartes pour gagner, afficher titre/artiste et vidéo, durée de l'extrait.
 
 Aucune clé API n'est nécessaire pour jouer.
@@ -132,6 +135,80 @@ puis le résultat (« Correct ! » ou « Raté ! », pochette, titre, artiste, a
 - Le meilleur score gagne.
 - En cas d'égalité, il y a une prolongation :
   les joueurs en retard sont éliminés et les ex aequo rejouent un tour, jusqu'à ce qu'il n'en reste qu'un.
+
+---
+
+## Bingo musical
+
+Inspiré de Hitster Bingo. Logique pure dans `public/js/bingo.js`, écrans dans `public/js/app.js`.
+
+**Appareils.** L'appareil qui crée la partie (tablette ou laptop) est l'**écran de gestion** : roulette,
+musique, chrono, réponses et grilles de tous. Ce n'est pas un joueur. Tous les joueurs, l'hôte compris,
+rejoignent avec leur téléphone (un onglet de navigateur = un joueur).
+
+**Grille.** 5 × 5, 5 catégories de couleur, 5 cases de chaque. Face A (débutants) : Solo ou groupe,
+Avant X ? (X = année médiane du paquet), À 4 ans près, Décennie, À 2 ans près. Face B (experts) : Titre,
+Année exacte, Artiste, Décennie, À 3 ans près.
+
+**Une chanson.**
+1. L'écran de gestion fait tourner la roulette : une catégorie pour tout le monde, puis la musique démarre.
+2. Chacun répond sur son téléphone. Le premier « J'ai fini » lance le chrono pour les autres.
+3. Révélation (chrono écoulé, tout le monde a fini, ou « Révéler maintenant ») : vert = bon,
+   rouge = raté ou pas de réponse. La musique continue : elle s'arrête au prochain tour de roulette ou
+   avec « ⏹ Arrêter la musique » sous la carte de la chanson (« 🔊 Réécouter » la relance).
+4. Qui a bon coche une case de la couleur de la catégorie (une seule par chanson).
+   - Catégories que le jeu juge lui-même (années, décennie, Solo ou groupe, Avant X ?) : seules les
+     bonnes réponses peuvent cocher. Si l'année de la banque est fausse, l'administrateur la corrige
+     sur l'écran de gestion (« Corriger l'année ✎ ») : les verdicts se recalculent.
+   - Titre et artiste (face B) : les joueurs se jugent entre eux, chacun coche s'il a bon.
+
+**Joker** (environ 1 chanson sur N, jamais deux de suite) : dans l'ordre des « J'ai fini », le premier qui a bon
+coche **n'importe quelle case**. Si le jeu peut juger la catégorie, il désigne ce gagnant tout seul ;
+pour le titre et l'artiste, chacun à son tour répond « ✓ J'ai bon » ou « ✗ Raté » (au suivant).
+
+**Tout le monde a coché ?** À la révélation, la liste des réponses indique pour chaque joueur
+« ✕ cochée », « ⌛ doit cocher » (bonne réponse vérifiée ou joker gagné, mais pas encore de croix) ou
+« ? coche s'il a bon » (titre / artiste). Si quelqu'un doit encore cocher, le premier appui sur
+« Tourner la roulette » demande confirmation (« ⚠ N joueurs n'ont pas coché : tourner quand même ? »).
+
+**Corriger une grille : « 🔓 Ouvrir les grilles ».** À la révélation, l'écran de gestion peut ouvrir les
+grilles : chaque joueur coche ou décoche alors **n'importe quelle case** de sa grille (les joueurs sont
+responsables de leurs corrections). « 🔒 Fermer les grilles », ou le prochain tour de roulette, les referme.
+Une croix ajoutée ainsi est enregistrée avec la valeur `-n` (n = numéro de la chanson) au lieu de `n` :
+elle compte pour les lignes, mais n'empêche pas de cocher la case normale de la chanson.
+
+**Réglages pendant la partie.** Sur l'écran de gestion, boutons − / + pour le **chrono** (5 à 120 s)
+et la fréquence des **jokers** (1 sur 3 à 1 sur 50).
+
+**Fin de partie.**
+- Une ligne, une colonne ou une diagonale complète : l'écran de gestion annonce « HITSTER ! »
+  après que tout le monde a coché sa case. Plusieurs lignes à la même chanson : égalité, les ex aequo
+  continuent seuls, le premier qui complète une nouvelle ligne gagne.
+- Fin du paquet : ajouter 30 chansons des mêmes listes, ou terminer (le plus de lignes, puis de cases).
+- **Rejouer** : mêmes joueurs, nouvelles grilles, face A ou B au choix ; le paquet continue.
+
+### La roulette : un sac de billes
+
+Le hasard pur fait des séries (la même catégorie trois fois de suite) et peut oublier une couleur longtemps.
+La roulette tire donc des **billes dans un sac** :
+
+- le sac contient **25 billes**, 5 par catégorie ;
+- chaque tour retire une bille, sans la remettre ;
+- après **10 tirages**, on remet toutes les billes dans le sac (on garde ainsi une bonne part de hasard) ;
+- si la catégorie tirée ne peut pas être posée pour cette chanson (Solo ou groupe d'un artiste au type
+  inconnu), on tire parmi les autres billes et celle-là reste dans le sac.
+
+Pour changer ce comportement, modifier deux nombres en haut de la section « Roulette : le sac de billes »
+de `public/js/bingo.js` :
+
+| Réglage | Effet |
+|---|---|
+| `BAG_PER_CAT = 5`, `BAG_REFILL_AFTER = 10` | réglage actuel : un peu moins de séries qu'au hasard pur |
+| `BAG_PER_CAT = 1`, `BAG_REFILL_AFTER = 5` | chaque catégorie exactement une fois tous les 5 tours |
+| `BAG_PER_CAT = 2`, `BAG_REFILL_AFTER = 10` | chaque catégorie exactement 2 fois tous les 10 tours |
+| `BAG_REFILL_AFTER = 1` | hasard pur |
+
+Le contenu du sac est gardé dans la partie (`games/<code>/bag` et `bagDrawn`) ; « Rejouer » repart d'un sac plein.
 
 ---
 
@@ -194,6 +271,38 @@ Elles sont cherchées **une fois**, lors de la synchronisation d'une liste, sur 
 
 L'année écrite dans le titre YouTube est volontairement ignorée (souvent celle d'une réédition).
 Une correction manuelle l'emporte toujours. En partie, plus aucune recherche n'est faite.
+
+### Importer des corrections
+
+Bibliothèque → **📥 Importer des corrections d'années**. Une ligne par chanson, séparateurs `;`, `,` ou tabulation :
+
+```
+# forme courte : vidéo ; année ; commentaire
+RV2niO0FSzA ; 1942 ; White Christmas — Bing Crosby
+# forme longue : vidéo ; année ; solo|groupe|- ; titre — artiste
+wfF0zHeU3Zs ; 1810 ; solo ; Für Elise — Ludwig van Beethoven
+```
+
+- La vidéo peut être son identifiant ou son lien. Les lignes vides et celles qui commencent par `#` sont ignorées.
+- Un `?` après l'année (`1783 ?`) la signale comme incertaine : la ligne est décochée par défaut.
+- La forme longue corrige aussi le **type** (solo/groupe, `-` = inchangé), le **titre** et l'**artiste**
+  de la chanson. Ces corrections sont propres à la chanson : elles passent avant MusicBrainz et avant
+  le type enregistré pour l'artiste, et elles restent après une nouvelle recherche ou une correction d'année.
+- L'**Analyser** montre ce qui change ; rien n'est écrit avant **Appliquer**.
+
+### Musique classique
+
+MusicBrainz recense des enregistrements, pas des œuvres : pour le classique, il trouve l'année d'un disque
+(compilation de 1991, single de 2020), qu'aucun joueur ne peut deviner. Pour le classique :
+
+- l'année retenue est celle de la **composition** (ou de la première exécution), et non celle de l'enregistrement ;
+- elle s'entre par **import**, en forme longue, avec le compositeur comme artiste ;
+- **solo ou groupe** suit ce qu'on entend dans la vidéo : orchestre, chœur, duo ou trio = groupe ;
+  un soliste (piano, orgue, voix), même accompagné = solo ;
+- les années sont acceptées à partir de **1500** (`Game.MIN_YEAR`, et règle `songs/year` dans
+  `database.rules.json`) ;
+- la plage d'années d'une partie commence à 1500 par défaut : le classique est donc inclus ;
+- au Bingo, la décennie s'écrit en entier hors du XXe siècle (« Années 1780 »).
 
 ---
 

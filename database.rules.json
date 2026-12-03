@@ -13,7 +13,10 @@
         ".write": "auth != null && root.child('admins').child(auth.uid).val() === true",
         ".validate": "$videoId.matches(/^[A-Za-z0-9_-]{6,20}$/) && newData.hasChildren(['title', 'year', 'source', 'status', 'checkedAt'])",
         "title":   { ".validate": "newData.isString() && newData.val().length <= 300" },
-        "year":    { ".validate": "newData.isNumber() && (newData.val() === 0 || (newData.val() >= 1900 && newData.val() <= 2100))" },
+        "year":    { ".validate": "newData.isNumber() && (newData.val() === 0 || (newData.val() >= 1500 && newData.val() <= 2100))" },
+        "fixTitle":  { ".validate": "newData.isString() && newData.val().length <= 300" },
+        "fixArtist": { ".validate": "newData.isString() && newData.val().length <= 200" },
+        "type":    { ".validate": "newData.val() === 'solo' || newData.val() === 'groupe' || newData.val() === ''" },
         "source":  { ".validate": "newData.val() === 'mb' || newData.val() === 'manual'" },
         "status":  { ".validate": "newData.val() === 'ok' || newData.val() === 'notfound' || newData.val() === 'retry'" },
         "checkedAt": { ".validate": "newData.isNumber()" },
@@ -80,7 +83,7 @@
       "$code": {
         ".read": "auth != null",
         ".write": "auth != null && ((!data.exists() && newData.child('hostUid').val() === auth.uid && newData.child('members').child(auth.uid).val() === true) || (data.child('members').child(auth.uid).val() === true && (newData.exists() || data.child('hostUid').val() === auth.uid)))",
-        ".validate": "$code.matches(/^[A-Z0-9]{4,6}$/) && newData.hasChildren(['hostUid', 'members', 'players', 'status'])",
+        ".validate": "$code.matches(/^[A-Z0-9]{4,6}$/) && newData.hasChildren(['hostUid', 'members', 'status'])",
 
         "hostUid": {
           ".validate": "newData.isString() && (!data.exists() || newData.val() === data.val())"
@@ -92,7 +95,7 @@
           ".validate": "newData.isString() && newData.val().length <= 100"
         },
         "songs": {
-          "$i": { ".validate": "$i.matches(/^[0-9]{1,2}$/)" }
+          "$i": { ".validate": "$i.matches(/^[0-9]{1,3}$/)" }
         },
 
         "members": {
