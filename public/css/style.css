@@ -1436,7 +1436,8 @@ input::placeholder { color: var(--text-dim); }
 /* Cartes de liste */
 .lib-card { padding: 18px 20px 16px; gap: 10px; font-size: 15px; }
 .lib-card-head { display: flex; align-items: flex-start; gap: 6px; }
-.lib-card .lib-name { flex: 1; font-size: 20px; font-weight: 800; line-height: 1.25; }
+.lib-card .lib-name { flex: 1; font-size: 20px; font-weight: 800; line-height: 1.25;   min-width: 0; overflow-wrap: anywhere; }
+.lib-card { min-width: 0; }
 .lib-ytname { font-size: 13px; color: var(--text-muted); margin-top: -4px; }
 .lib-icon {
   background: none; border: 1px solid transparent; border-radius: var(--radius-sm);
@@ -1480,3 +1481,13 @@ span.lib-chip { cursor: default; }
 @media (hover: hover) {
   .lib-card:hover { border-color: rgba(184, 156, 255, 0.6); }
 }
+
+/* ── Solo ou groupe (écran des chansons, pour le bingo) ── */
+.sc-artist-type { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 4px; color: var(--text-muted); }
+.sc-artist-type .k { color: var(--text-dim); }
+.sc-type { font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; }
+.sc-type-solo   { background: var(--accent-dim); color: var(--accent); }
+.sc-type-groupe { background: rgba(255, 61, 154, 0.14); color: #ff3d9a; }
+.sc-type-none   { background: var(--warning-bg); color: var(--warning); }
+.sc-type-why { font-size: 12px; color: var(--text-dim); }
+.sc-artist-type .songs-small.active { border-color: var(--accent); color: var(--accent); }

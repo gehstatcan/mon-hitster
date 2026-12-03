@@ -1543,6 +1543,7 @@ const App = (() => {
   let _libRun = 0;              // incrémenté pour interrompre une synchro / recherche
   let _libPlaylists = {};       // copie locale de /playlists
   let _libSongs = {};           // copie locale de /songs
+  let _libArtists = {};         // copie locale de /artists (solo ou groupe, pour le bingo)
   const DEFAULT_COUNTRY = 'CA';
   let _libCountry = DEFAULT_COUNTRY;   // pays des joueurs (/settings/country)
   let _openPlaylistId = null;   // liste affichée dans l'écran des chansons
@@ -1626,7 +1627,8 @@ const App = (() => {
     // Reporter les mêmes changements dans les copies locales
     for (const [path, val] of Object.entries(updates)) {
       const parts = path.split('/');
-      let obj = parts[0] === 'songs' ? _libSongs : parts[0] === 'playlists' ? _libPlaylists : null;
+      const roots = { songs: _libSongs, playlists: _libPlaylists, artists: _libArtists };
+      let obj = roots[parts[0]] || null;
       if (!obj) continue;
       for (let i = 1; i < parts.length - 1; i++) {
         if (obj[parts[i]] === undefined) { if (val === null) { obj = null; break; } obj[parts[i]] = {}; }
@@ -1721,11 +1723,13 @@ const App = (() => {
     _setLibLoading('Lecture de la bibliothèque…');
     try {
       const { ref, get } = window._fbImports;
-      const [pl, songs, settings] = await Promise.all([
+      const [pl, songs, settings, artists] = await Promise.all([
         get(ref(getDb(), 'playlists')), get(ref(getDb(), 'songs')), get(ref(getDb(), 'settings')),
+        get(ref(getDb(), 'artists')),
       ]);
       _libPlaylists = pl.val() || {};
       _libSongs = songs.val() || {};
+      _libArtists = artists.val() || {};
       _libCountry = settings.val()?.country || DEFAULT_COUNTRY;
     } catch (e) {
       console.error('Lecture de la bibliothèque impossible :', e);
@@ -2267,6 +2271,7 @@ const App = (() => {
         </div>
         ${line('Chaîne :', esc(e.artist) || '—')}
         ${details}
+        ${_renderArtistType(row)}
         <div class="sc-years">
           <span>Mise en ligne : ${e.uploadYear || '—'}</span>
           <span class="sc-final">Année banque : ${e.year || '—'}</span>
@@ -2303,6 +2308,122 @@ const App = (() => {
     _renderCheckSummary();
   }
 
+  // ── Solo ou groupe (catégorie du bingo) ──
+  // Une fiche par artiste dans /artists/<clé> : { name, type: 'solo'|'groupe'|'', source: 'mb'|'manual',
+  // status: 'ok'|'notfound'|'retry', mbName, mbType, error, checkedAt }.
+  // Les collaborations (« A & B », « A feat. B ») sont des groupes sans recherche.
+
+  const ARTIST_TYPE_LABELS = { solo: '👤 Solo', groupe: '👥 Groupe', '': '❓ Inconnu' };
+
+  function _renderArtistType(row) {
+    const a = Game.artistInfo(row.entry, _libArtists);
+    if (!a.name) return '';
+    const why = a.source === 'collab' ? 'collaboration'
+      : a.source === 'manual' ? 'correction manuelle'
+      : a.source === 'mb' ? `MusicBrainz${a.rec?.mbName && a.rec.mbName !== a.name ? ' : ' + esc(a.rec.mbName) : ''}${a.rec?.mbType ? ' (' + esc(a.rec.mbType) + ')' : ''}`
+      : a.rec?.status === 'notfound' ? 'introuvable sur MB'
+      : a.rec?.status === 'retry' ? 'MB indisponible, à reprendre'
+      : 'pas encore cherché';
+    const btn = (type, label) => `<button class="btn-secondary songs-small${a.type === type ? ' active' : ''}"
+        onclick="App.setArtistType(${row.n}, '${type}')">${label}</button>`;
+    const buttons = _admin.isAdmin && !row.searching
+      ? `${btn('solo', 'Solo')}${btn('groupe', 'Groupe')}` : '';
+    return `<div class="sc-artist-type">
+        <span class="k">Artiste :</span> ${esc(a.name)}
+        <span class="sc-type sc-type-${a.type || 'none'}">${ARTIST_TYPE_LABELS[a.type]}</span>
+        <span class="sc-type-why">${why}</span>
+        ${buttons}
+      </div>`;
+  }
+
+  // Artistes de la liste ouverte encore sans type : jamais cherchés, ou bloqués par MB (503)
+  function _artistsToFind() {
+    const keys = new Map();
+    for (const r of _checkRows) {
+      if (r.entry.excluded) continue;
+      const a = Game.artistInfo(r.entry, _libArtists);
+      if (!a.key || a.type || keys.has(a.key)) continue;
+      if (!a.rec || a.rec.status === 'retry') keys.set(a.key, a.name);
+    }
+    return [...keys];
+  }
+
+  function _artistSummary() {
+    const seen = new Map();
+    for (const r of _checkRows) {
+      const a = Game.artistInfo(r.entry, _libArtists);
+      if (a.key) seen.set(a.key, a.type);
+    }
+    const n = t => [...seen.values()].filter(v => v === t).length;
+    return `<br>🎤 ${seen.size} artistes : 👤 ${n('solo')} solo · 👥 ${n('groupe')} groupes · ❓ ${n('')} inconnus`;
+  }
+
+  // Met à jour toutes les lignes d'un même artiste
+  function _updateArtistRows(key) {
+    for (const r of _checkRows) {
+      if (Game.artistKey(Game.displayInfo(r.entry).artist) === key) _updateCheckRow(r);
+    }
+  }
+
+  // Bouton « Chercher solo / groupe » : une recherche MusicBrainz par artiste (toutes les 2 s)
+  async function findArtistTypes() {
+    if (!_admin.isAdmin) return;
+    const run = ++_libRun;
+    const todo = _artistsToFind();
+    for (let i = 0; i < todo.length; i++) {
+      if (run !== _libRun) return;
+      const [key, name] = todo[i];
+      _setCheckLoading(`Solo ou groupe : ${i + 1} / ${todo.length} (${name})… une recherche toutes les 2 s`);
+      const mb = await YouTube.queryArtistType(name);
+      if (run !== _libRun) return;
+      const rec = {
+        name: name.slice(0, 200),
+        type: mb.type,
+        source: 'mb',
+        status: mb.type ? 'ok' : (mb.error ? 'retry' : 'notfound'),
+        mbName: mb.mbName.slice(0, 200),
+        mbType: mb.mbType.slice(0, 40),
+        error: mb.error.slice(0, 200),
+        checkedAt: Date.now(),
+      };
+      try {
+        await _multiUpdate({ ['artists/' + key]: rec });
+      } catch (e) {
+        console.error('Enregistrement refusé :', e);
+        toast('Enregistrement refusé : es-tu bien administrateur ? (règles /artists déployées ?)', 'error');
+        break;
+      }
+      _updateArtistRows(key);
+    }
+    _setCheckLoading(null);
+    _renderCheckSummary();
+  }
+
+  // Boutons « Solo » / « Groupe » d'une chanson : correction manuelle pour tout l'artiste
+  async function setArtistType(n, type) {
+    if (!_admin.isAdmin || !['solo', 'groupe'].includes(type)) return;
+    const row = _checkRows.find(r => r.n === n);
+    if (!row) return;
+    const a = Game.artistInfo(row.entry, _libArtists);
+    if (!a.key) return;
+    const rec = {
+      ...(a.rec || {}),
+      name: a.name.slice(0, 200),
+      type,
+      source: 'manual',
+      status: 'ok',
+      error: '',
+      checkedAt: Date.now(),
+    };
+    try {
+      await _multiUpdate({ ['artists/' + a.key]: rec });
+      _updateArtistRows(a.key);
+    } catch (e) {
+      console.error('Correction refusée :', e);
+      toast('Correction refusée : es-tu bien administrateur ? (règles /artists déployées ?)', 'error');
+    }
+  }
+
   function _renderCheckSummary() {
     const count = st => _checkRows.filter(r => _rowStatus(r) === st).length;
     const retry = _rowsToRetry('retry').length;
@@ -2312,10 +2433,13 @@ const App = (() => {
       `✅ ${count('ok')} OK · 🟣 ${count('manual')} corrections · 🟠 ${count('notfound')} introuvables · ` +
       `🔴 ${count('retry')} à reprendre · 🚫 ${count('excluded')} exclues` +
       (count('unplayable') ? ` · ⚠ ${count('unplayable')} non jouables (à remplacer dans la liste YouTube)` : '') +
-      (count('checkyear') ? ` · ⚠ ${count('checkyear')} années à vérifier` : '');
+      (count('checkyear') ? ` · ⚠ ${count('checkyear')} années à vérifier` : '') +
+      _artistSummary();
+    const toFind = _artistsToFind().length;
     $('songs-admin').innerHTML = _admin.isAdmin
       ? `<button class="btn-secondary songs-small" onclick="App.retryFailedSongs()"${retry ? '' : ' disabled'}>Reprendre les échecs (${retry})</button>
-         <button class="btn-secondary songs-small" onclick="App.retryNotFoundSongs()"${notFound ? '' : ' disabled'}>Relancer les introuvables (${notFound})</button>`
+         <button class="btn-secondary songs-small" onclick="App.retryNotFoundSongs()"${notFound ? '' : ' disabled'}>Relancer les introuvables (${notFound})</button>
+         <button class="btn-secondary songs-small" onclick="App.findArtistTypes()"${toFind ? '' : ' disabled'}>Chercher solo / groupe (${toFind})</button>`
       : '';
   }
 
@@ -2399,6 +2523,7 @@ const App = (() => {
     saveLibraryRename, cancelLibraryRename, clearHistory, toggleFullscreen, saveLibraryCountry, toggleLibrarySettings,
     openPlaylistSongs, closePlaylistSongs, renderSongChecks, copySongChecks,
     retryFailedSongs, retryNotFoundSongs, saveManualYear, toggleExclude, confirmYear,
+    findArtistTypes, setArtistType,
     previewImport, updateImportCount, applyImport,
   };
 })();

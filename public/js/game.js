@@ -430,6 +430,32 @@ const Game = (() => {
     return _norm(mainArtist) + '|' + _norm(cleanTitle);
   }
 
+  // ── Artistes : solo ou groupe (catégorie du bingo) ──
+
+  // Clé d'un artiste dans /artists : nom simplifié. « Céline Dion » → « celine-dion »
+  function artistKey(name) {
+    return _norm(name).replace(/ /g, '-').slice(0, 100);
+  }
+
+  // Plusieurs artistes crédités ? (« Daft Punk & Pharrell », « Ginette Reno et Johnny Farago »,
+  // « X feat. Y ») → compte comme un groupe, comme dans la règle officielle.
+  function isCollaboration(name) {
+    return /\s(?:&|\+|feat\.?|ft\.?|featuring|and|et|avec|x|vs\.?)\s|,\s|\s\/\s/i.test(String(name || ''));
+  }
+
+  // Artiste d'une chanson et son type : 'solo', 'groupe' ou '' (inconnu).
+  // source : 'manual' (corrigé par l'admin), 'mb' (MusicBrainz), 'collab' (déduit du nom) ou ''.
+  // Une correction manuelle l'emporte toujours, même sur une collaboration.
+  function artistInfo(entry, artistsByKey) {
+    const name = displayInfo(entry).artist;
+    const key = artistKey(name);
+    const rec = key ? (artistsByKey || {})[key] : null;
+    if (rec?.source === 'manual' && rec.type) return { name, key, type: rec.type, source: 'manual', rec };
+    if (isCollaboration(name)) return { name, key, type: 'groupe', source: 'collab', rec };
+    if (rec?.type) return { name, key, type: rec.type, source: rec.source, rec };
+    return { name, key, type: '', source: '', rec };
+  }
+
   // Nombre de chansons jouables (une seule fois par chanson) pour une sélection et une plage d'années
   function countAvailable(songsById, playlistIds, minYear, maxYear) {
     const set = new Set(playlistIds);
@@ -462,6 +488,9 @@ const Game = (() => {
     countAvailable,
     displayInfo,
     songKey,
+    artistKey,
+    isCollaboration,
+    artistInfo,
     historyWeight,
     PLAYER_COLORS,
   };

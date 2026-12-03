@@ -424,6 +424,34 @@ const YouTube = (() => {
     return isoDate ? new Date(isoDate).getFullYear() : null;
   }
 
+  // ── MusicBrainz : type d'un artiste (solo ou groupe) ──
+  // Person → solo ; Group, Orchestra, Choir → groupe ; Character, Other → inconnu.
+  const MB_ARTIST_TYPES = { person: 'solo', group: 'groupe', orchestra: 'groupe', choir: 'groupe' };
+
+  // Renvoie { type: 'solo'|'groupe'|'', mbName, mbType, error }
+  async function queryArtistType(name) {
+    const clean = trimSeparators(String(name || '').replace(FEAT, '').replace(APOSTROPHES, "'"));
+    const result = { type: '', mbName: '', mbType: '', error: '' };
+    if (!clean) { result.error = 'nom vide'; return result; }
+    // « The Beatles » = « Beatles », « Les Colocs » = « Colocs »
+    const cmp = s => norm(s).replace(/^(the|les|le|la|l) /, '');
+    try {
+      const data = await mbSearch('artist', `artist:"${clean.replace(/["\\]/g, '')}"`, 10);
+      const q = cmp(clean);
+      // Résultats déjà triés par pertinence : le premier dont le nom (ou un alias) correspond
+      const hit = (data.artists || []).find(a =>
+        cmp(a.name) === q || (a.aliases || []).some(al => cmp(al.name) === q));
+      if (hit) {
+        result.mbName = hit.name || '';
+        result.mbType = hit.type || '';
+        result.type = MB_ARTIST_TYPES[String(hit.type || '').toLowerCase()] || '';
+      }
+    } catch (e) {
+      result.error = e.message || 'erreur';
+    }
+    return result;
+  }
+
   function cleanArtist(name) {
     return (name || '').replace(/\s*-\s*Topic$/i, '').trim();
   }
@@ -479,5 +507,5 @@ const YouTube = (() => {
     } catch { return null; }
   }
 
-  return { fetchPlaylistSongs, fetchPlaylistName, queryMB, startOAuth, getTokenFromHash };
+  return { fetchPlaylistSongs, fetchPlaylistName, queryMB, queryArtistType, startOAuth, getTokenFromHash };
 })();

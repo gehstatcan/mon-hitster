@@ -27,6 +27,23 @@
       }
     },
 
+    "artists": {
+      ".read": "auth != null",
+      "$key": {
+        ".write": "auth != null && root.child('admins').child(auth.uid).val() === true",
+        ".validate": "$key.matches(/^[a-z0-9-]{1,100}$/) && newData.hasChildren(['name', 'type', 'source', 'status', 'checkedAt'])",
+        "name":   { ".validate": "newData.isString() && newData.val().length <= 200" },
+        "type":   { ".validate": "newData.val() === 'solo' || newData.val() === 'groupe' || newData.val() === ''" },
+        "source": { ".validate": "newData.val() === 'mb' || newData.val() === 'manual'" },
+        "status": { ".validate": "newData.val() === 'ok' || newData.val() === 'notfound' || newData.val() === 'retry'" },
+        "mbName": { ".validate": "newData.isString() && newData.val().length <= 200" },
+        "mbType": { ".validate": "newData.isString() && newData.val().length <= 40" },
+        "error":  { ".validate": "newData.isString() && newData.val().length <= 200" },
+        "checkedAt": { ".validate": "newData.isNumber()" },
+        "$other": { ".validate": false }
+      }
+    },
+
     "history": {
       ".read": "auth != null",
       "$videoId": {

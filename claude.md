@@ -5,7 +5,7 @@ Jeu Hitster multijoueur, HTML/CSS/JS vanilla, hébergé sur Firebase (projet `mo
 - public/js/youtube.js          → API YouTube + recherche d'années MusicBrainz (l'année du titre YouTube est ignorée)
 - public/js/game.js             → logique pure du jeu
 - public/js/app.js              → UI, Firebase sync, outil « Banque de chansons »
-- database.rules.json           → règles de sécurité (games, songs, admins)
+- database.rules.json           → règles de sécurité (games, songs, artists, playlists, admins…)
 - Pas de framework, pas de build step
 - Deploy : firebase deploy
 - **Avant chaque deploy** : augmenter le numéro `?v=` des fichiers CSS/JS dans public/index.html
