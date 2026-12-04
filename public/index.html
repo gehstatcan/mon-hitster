@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
   <!-- VERSION : augmenter ?v= à chaque déploiement pour forcer le rechargement des fichiers -->
-  <link rel="stylesheet" href="css/style.css?v=2026120316" />
+  <link rel="stylesheet" href="css/style.css?v=2026120319" />
 </head>
 <body>
   <div id="app">
@@ -144,9 +144,22 @@
             <span>secondes après le premier « J'ai fini »</span>
           </div>
           <div class="inline-field">
-            <label class="field-label" for="opt-bingo-joker">Joker</label>
-            <span>1 chanson sur</span>
-            <input type="number" id="opt-bingo-joker" value="10" min="3" max="50" />
+            <label class="field-label" for="opt-bingo-joker-mode">Joker</label>
+            <select id="opt-bingo-joker-mode" onchange="App.onBingoJokerModeChange()">
+              <option value="off">Désactivé</option>
+              <option value="solo" selected>Seul le gagnant coche</option>
+              <option value="all">Gagnant + les autres</option>
+            </select>
+            <span id="opt-bingo-joker-every">1 chanson sur
+              <input type="number" id="opt-bingo-joker" value="10" min="3" max="50" /></span>
+          </div>
+          <p class="field-hint" id="opt-bingo-joker-hint"></p>
+          <div class="inline-field">
+            <label class="field-label" for="opt-bingo-music">Musique</label>
+            <select id="opt-bingo-music">
+              <option value="continue" selected>Continue après la révélation</option>
+              <option value="stop">S'arrête à la révélation</option>
+            </select>
           </div>
           <p class="field-hint">Cet appareil sert d'écran de jeu (roulette, musique, chrono). Chaque joueur, toi compris, rejoint avec son téléphone.</p>
         </div>
@@ -437,10 +450,10 @@
     window._fbImports = { initializeApp, getDatabase, ref, set, get, update, onValue, push, serverTimestamp, onDisconnect,
                           getAuth, signInAnonymously, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signOut };
   </script>
-  <script src="js/firebase-config.js?v=2026120316"></script>
-  <script src="js/youtube.js?v=2026120316"></script>
-  <script src="js/game.js?v=2026120316"></script>
-  <script src="js/bingo.js?v=2026120316"></script>
-  <script src="js/app.js?v=2026120316"></script>
+  <script src="js/firebase-config.js?v=2026120319"></script>
+  <script src="js/youtube.js?v=2026120319"></script>
+  <script src="js/game.js?v=2026120319"></script>
+  <script src="js/bingo.js?v=2026120319"></script>
+  <script src="js/app.js?v=2026120319"></script>
 </body>
 </html>

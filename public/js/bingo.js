@@ -175,19 +175,38 @@ const Bingo = (() => {
   // ── Grilles ──
 
   // Grille d'un joueur : 25 numéros de catégorie (0 à 4), 5 de chaque, mélangés.
-  // On évite les lignes d'une seule couleur (trop dépendantes d'une seule catégorie).
+  // Jamais 3 cases de la même couleur collées à l'horizontale ou à la verticale (les diagonales sont
+  // permises) : les couleurs restent bien réparties, et aucune ligne ne dépend d'une seule catégorie.
+  const SIDE = SIZE;
+  function hasRun3(g) {
+    for (let r = 0; r < SIDE; r++) {
+      for (let c = 0; c < SIDE; c++) {
+        const v = g[r * SIDE + c];
+        if (c + 2 < SIDE && g[r * SIDE + c + 1] === v && g[r * SIDE + c + 2] === v) return true;       // horizontal
+        if (r + 2 < SIDE && g[(r + 1) * SIDE + c] === v && g[(r + 2) * SIDE + c] === v) return true;   // vertical
+      }
+    }
+    return false;
+  }
+
   function makeGrid(random = Math.random) {
     const base = [];
     for (let c = 0; c < COLORS.length; c++) for (let k = 0; k < CELLS / COLORS.length; k++) base.push(c);
-    for (let attempt = 0; attempt < 50; attempt++) {
+    for (let attempt = 0; attempt < 2000; attempt++) {
       const g = [...base];
       for (let i = g.length - 1; i > 0; i--) {
         const j = Math.floor(random() * (i + 1));
         [g[i], g[j]] = [g[j], g[i]];
       }
-      if (!LINES.some(line => line.every(i => g[i] === g[line[0]]))) return g;
+      if (!hasRun3(g)) return g;
     }
-    return base;   // pratiquement impossible d'arriver ici
+    // Secours (pratiquement jamais) : carré latin, couleurs mélangées : aucune couleur répétée par ligne ou colonne
+    const perm = [0, 1, 2, 3, 4];
+    for (let i = perm.length - 1; i > 0; i--) {
+      const j = Math.floor(random() * (i + 1));
+      [perm[i], perm[j]] = [perm[j], perm[i]];
+    }
+    return Array.from({ length: CELLS }, (_, i) => perm[(Math.floor(i / SIDE) * 2 + i % SIDE) % SIDE]);
   }
 
   // marks : { indexCase: true } (forme gardée dans Firebase) ou tableau de booléens
@@ -253,6 +272,18 @@ const Bingo = (() => {
   }
 
   // ── Joker ──
+  // Modes : 'off' (jamais de joker) · 'solo' (seul le gagnant coche, n'importe quelle case) ·
+  // 'all' (le gagnant coche n'importe quelle case ; les autres qui ont bon cochent dans la catégorie).
+  const JOKER_MODES = ['off', 'solo', 'all'];
+  const JOKER_MODE_NAMES = { off: 'désactivé', solo: 'seul le gagnant', all: 'gagnant + autres' };
+  const JOKER_MODE_HINTS = {
+    off: 'Pas de joker : chaque chanson se joue normalement.',
+    solo: 'Joker : le plus rapide qui a bon coche n\'importe quelle case. Personne d\'autre ne coche.',
+    all: 'Joker : le plus rapide qui a bon coche n\'importe quelle case. Les autres qui ont bon cochent une case de la catégorie.',
+  };
+  // Parties créées avant l'option : 'solo'
+  function jokerModeOf(gs) { return JOKER_MODES.includes(gs?.jokerMode) ? gs.jokerMode : 'solo'; }
+
   // Environ 1 chanson sur N, jamais deux de suite, au moins un toutes les 1,5 × N chansons.
   // sinceLast : chansons jouées depuis le dernier joker (0 = la précédente en était un).
   function maxJokerGap(every) { return Math.max(2, Math.ceil(1.5 * every)); }
@@ -283,7 +314,7 @@ const Bingo = (() => {
   // hostDevice : identifiant de l'onglet qui a créé la partie. Le compte (hostUid) ne suffit pas :
   // l'admin connecté avec Google a le même compte sur tous ses appareils.
   // deckSel : { selection: [{ id, pct }], minYear, maxYear } — pour ajouter des chansons en fin de paquet
-  function createState({ hostUid, hostDevice, songs, face, answerSec, jokerEvery, deckSel = null, max = 80 }) {
+  function createState({ hostUid, hostDevice, songs, face, answerSec, jokerEvery, jokerMode = 'solo', musicStop = false, deckSel = null, max = 80 }) {
     const deck = (songs || []).slice(0, max);
     return {
       mode: 'bingo',
@@ -294,6 +325,8 @@ const Bingo = (() => {
       face: face === 'B' ? 'B' : 'A',
       answerSec: answerSec || 25,
       jokerEvery: jokerEvery || 10,
+      jokerMode: JOKER_MODES.includes(jokerMode) ? jokerMode : 'solo',
+      musicStop: !!musicStop,       // true : la musique s'arrête à la révélation ; false : elle continue
       pivot: medianYear(deck),      // seuil de « Avant X ? »
       songs: deck,
       songIndex: 0,
@@ -310,8 +343,9 @@ const Bingo = (() => {
     categories, medianYear, canAsk, spin, answerText,
     BAG_PER_CAT, BAG_REFILL_AFTER, newBag, spinFromBag, checkAnswer, isExactBonus,
     decadeOf, decadeLabel, decadesOf,
-    makeGrid, isMarked, canMark, completedLines, hasBingo, winners, markCount, lineCount,
+    makeGrid, hasRun3, isMarked, canMark, completedLines, hasBingo, winners, markCount, lineCount,
     activeIds, pendingWinners, deckLeaders, ranking,
+    JOKER_MODES, JOKER_MODE_NAMES, JOKER_MODE_HINTS, jokerModeOf,
     maxJokerGap, nextIsJoker, jokerWinner, finishOrder,
   };
 })();

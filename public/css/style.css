@@ -1499,6 +1499,12 @@ span.lib-chip { cursor: default; }
 #screen-create .cs-bingo { order: 1; }
 .bingo-face-hint { margin: 6px 0 10px; line-height: 1.5; }
 .cs-bingo .inline-field { margin-top: 10px; flex-wrap: wrap; }
+.cs-bingo .inline-field select {
+  padding: 7px 8px; font-size: 14px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+  background: var(--surface); color: var(--text);
+}
+#opt-bingo-joker-every { display: inline-flex; align-items: center; gap: 8px; }
+#opt-bingo-joker-hint { margin-top: 4px; }
 .bingo-lobby-info { font-weight: 700; color: var(--accent-light); margin-bottom: 8px; }
 
 /* Grille : 5 × 5, chaque case teintée par la couleur de sa catégorie (--cat) */
@@ -1755,4 +1761,10 @@ span.lib-chip { cursor: default; }
   background: var(--surface); color: var(--text); font-size: 18px; font-weight: 800; cursor: pointer; line-height: 1;
 }
 .bh-step:hover { border-color: var(--accent); }
+/* Mode du joker : un appui passe au mode suivant */
+.bh-mode {
+  height: 30px; padding: 0 12px; border-radius: 15px; border: 1px solid var(--border-strong);
+  background: var(--surface); color: var(--text); font-weight: 700; cursor: pointer; white-space: nowrap;
+}
+.bh-mode:hover { border-color: var(--accent); }
 .be-replay { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }

@@ -30,6 +30,9 @@ Pas de framework, pas d'étape de build : les fichiers de `public/` sont servis 
 
 ## Configuration (déjà faite pour mon-hitster)
 
+> Pour installer **sa propre copie** du jeu (autre projet Firebase, autre bibliothèque) :
+> voir [INSTALLATION.md](INSTALLATION.md).
+
 - **Firebase** : projet `mon-hitster`, avec Realtime Database et deux connexions activées :
   **anonyme** (tous les joueurs) et **Google** (l'administrateur).
   La config est dans `public/js/firebase-config.js`, les règles dans `database.rules.json`.
@@ -146,7 +149,8 @@ Inspiré de Hitster Bingo. Logique pure dans `public/js/bingo.js`, écrans dans 
 musique, chrono, réponses et grilles de tous. Ce n'est pas un joueur. Tous les joueurs, l'hôte compris,
 rejoignent avec leur téléphone (un onglet de navigateur = un joueur).
 
-**Grille.** 5 × 5, 5 catégories de couleur, 5 cases de chaque. Face A (débutants) : Solo ou groupe,
+**Grille.** 5 × 5, 5 catégories de couleur, 5 cases de chaque, mélangées au hasard, mais jamais
+3 cases de la même couleur collées à l'horizontale ou à la verticale (les diagonales sont permises). Face A (débutants) : Solo ou groupe,
 Avant X ? (X = année médiane du paquet), À 4 ans près, Décennie, À 2 ans près. Face B (experts) : Titre,
 Année exacte, Artiste, Décennie, À 3 ans près.
 
@@ -154,8 +158,9 @@ Année exacte, Artiste, Décennie, À 3 ans près.
 1. L'écran de gestion fait tourner la roulette : une catégorie pour tout le monde, puis la musique démarre.
 2. Chacun répond sur son téléphone. Le premier « J'ai fini » lance le chrono pour les autres.
 3. Révélation (chrono écoulé, tout le monde a fini, ou « Révéler maintenant ») : vert = bon,
-   rouge = raté ou pas de réponse. La musique continue : elle s'arrête au prochain tour de roulette ou
-   avec « ⏹ Arrêter la musique » sous la carte de la chanson (« 🔊 Réécouter » la relance).
+   rouge = raté ou pas de réponse. Option **Musique** (à la création, et bouton « 🎵 Musique : … » pendant
+   la partie) : soit elle **continue** (par défaut) jusqu'au prochain tour de roulette ou « ⏹ Arrêter la
+   musique » sous la carte de la chanson, soit elle **s'arrête à la révélation**. « 🔊 Réécouter » la relance.
 4. Qui a bon coche une case de la couleur de la catégorie (une seule par chanson).
    - Catégories que le jeu juge lui-même (années, décennie, Solo ou groupe, Avant X ?) : seules les
      bonnes réponses peuvent cocher. Si l'année de la banque est fausse, l'administrateur la corrige
@@ -165,6 +170,17 @@ Année exacte, Artiste, Décennie, À 3 ans près.
 **Joker** (environ 1 chanson sur N, jamais deux de suite) : dans l'ordre des « J'ai fini », le premier qui a bon
 coche **n'importe quelle case**. Si le jeu peut juger la catégorie, il désigne ce gagnant tout seul ;
 pour le titre et l'artiste, chacun à son tour répond « ✓ J'ai bon » ou « ✗ Raté » (au suivant).
+Trois modes, choisis à la création (le dernier choix est retenu) :
+
+| Mode | Pendant un joker |
+|---|---|
+| **Désactivé** | Jamais de joker. |
+| **Seul le gagnant coche** (par défaut) | Le gagnant coche n'importe quelle case ; personne d'autre ne coche. |
+| **Gagnant + les autres** | Le gagnant coche n'importe quelle case ; les autres qui ont bon cochent une case de la catégorie, comme pour une chanson normale. |
+
+Sur l'écran de gestion, le bouton « 🃏 Joker : … » passe d'un mode à l'autre pendant la partie. Le mode est fixé
+au tour de roulette (`round.jokerAll`) : un changement s'applique au tour suivant. Désactivé, le compteur
+« chansons depuis le dernier joker » s'arrête.
 
 **Tout le monde a coché ?** À la révélation, la liste des réponses indique pour chaque joueur
 « ✕ cochée », « ⌛ doit cocher » (bonne réponse vérifiée ou joker gagné, mais pas encore de croix) ou
@@ -178,7 +194,8 @@ Une croix ajoutée ainsi est enregistrée avec la valeur `-n` (n = numéro de la
 elle compte pour les lignes, mais n'empêche pas de cocher la case normale de la chanson.
 
 **Réglages pendant la partie.** Sur l'écran de gestion, boutons − / + pour le **chrono** (5 à 120 s)
-et la fréquence des **jokers** (1 sur 3 à 1 sur 50).
+et la fréquence des **jokers** (1 sur 3 à 1 sur 50), le **mode du joker** (voir plus haut) et la **musique**
+(continue ou s'arrête à la révélation).
 
 **Fin de partie.**
 - Une ligne, une colonne ou une diagonale complète : l'écran de gestion annonce « HITSTER ! »

@@ -146,7 +146,10 @@ const App = (() => {
       if (faceRadio) faceRadio.checked = true;
       if (bp.answerSec) $('opt-bingo-sec').value = bp.answerSec;
       if (bp.jokerEvery) $('opt-bingo-joker').value = bp.jokerEvery;
+      if (Bingo.JOKER_MODES.includes(bp.jokerMode)) $('opt-bingo-joker-mode').value = bp.jokerMode;
+      if (bp.musicStop !== undefined) $('opt-bingo-music').value = bp.musicStop ? 'stop' : 'continue';
     } catch {}
+    onBingoJokerModeChange();
     onGameKindChange();
 
     // Check for OAuth token in URL hash
@@ -340,12 +343,21 @@ const App = (() => {
     localStorage.setItem(GAME_KIND_KEY, bingo ? 'bingo' : 'hitster');
   }
 
+  // Création : explication du mode de joker choisi ; « 1 chanson sur N » masqué si désactivé
+  function onBingoJokerModeChange() {
+    const mode = $('opt-bingo-joker-mode')?.value || 'solo';
+    $('opt-bingo-joker-every').style.display = mode === 'off' ? 'none' : '';
+    $('opt-bingo-joker-hint').textContent = Bingo.JOKER_MODE_HINTS[mode] || '';
+  }
+
   async function _createBingoGame() {
     const clamp = (v, lo, hi, def) => Math.max(lo, Math.min(hi, parseInt(v) || def));
     const face = document.querySelector('input[name="bingo-face"]:checked')?.value === 'B' ? 'B' : 'A';
     const answerSec = clamp($('opt-bingo-sec').value, 5, 120, 25);
     const jokerEvery = clamp($('opt-bingo-joker').value, 3, 50, 10);
-    localStorage.setItem(BINGO_PREFS_KEY, JSON.stringify({ face, answerSec, jokerEvery }));
+    const jokerMode = Bingo.JOKER_MODES.includes($('opt-bingo-joker-mode').value) ? $('opt-bingo-joker-mode').value : 'solo';
+    const musicStop = $('opt-bingo-music').value === 'stop';   // musique coupée à la révélation
+    localStorage.setItem(BINGO_PREFS_KEY, JSON.stringify({ face, answerSec, jokerEvery, jokerMode, musicStop }));
 
     if (!(await initFirebase()) || !getUid()) {
       toast('Connexion au serveur impossible, réessaie plus tard', 'error');
@@ -368,7 +380,7 @@ const App = (() => {
     $('lobby-players').innerHTML = '';
 
     const deckSel = _getCreateSelection();   // gardé pour ajouter des chansons en fin de paquet
-    const gs = Bingo.createState({ hostUid: getUid(), hostDevice: state.myId, songs, face, answerSec, jokerEvery, deckSel });
+    const gs = Bingo.createState({ hostUid: getUid(), hostDevice: state.myId, songs, face, answerSec, jokerEvery, jokerMode, musicStop, deckSel });
     const { ref, set } = window._fbImports;
     const gameRef = ref(getDb(), 'games/' + code);
     try {
@@ -551,14 +563,13 @@ const App = (() => {
     const marks = p.marks || {};
     if (Object.values(marks).some(v => v === round.n)) return 'done';
     let should;
-    if (round.joker) {
-      const jw = _jokerWinner(ctx);
-      should = jw === p.id ? true : !jw && _jokerCandidate(ctx) === p.id ? null : false;
-    } else {
-      should = _bingoCheckOf(ctx, p.id);
-    }
+    const jw = round.joker ? _jokerWinner(ctx) : null;
+    if (jw === p.id) should = true;
+    else if (round.joker && !round.jokerAll) should = !jw && _jokerCandidate(ctx) === p.id ? null : false;
+    else should = _bingoCheckOf(ctx, p.id);     // chanson normale, ou joker « gagnant + autres »
     if (should === false) return '';
-    const free = Array.isArray(p.grid) && p.grid.some((_, i) => Bingo.canMark(p.grid, marks, i, round.cat, round.joker));
+    const anyCell = round.joker && jw === p.id;
+    const free = Array.isArray(p.grid) && p.grid.some((_, i) => Bingo.canMark(p.grid, marks, i, round.cat, anyCell));
     if (!free) return 'full';
     return should ? 'todo' : 'maybe';
   }
@@ -698,14 +709,18 @@ const App = (() => {
     const { cats, round, cat } = ctx;
     const total = gs.songs?.length || 0;
     const left = Math.max(0, total - (gs.songIndex || 0));
+    const jokerMode = Bingo.jokerModeOf(gs);
     $('bingo-host-info').innerHTML = `
       <div class="bh-face">${esc(Bingo.FACE_NAMES[gs.face] || '')}</div>
       <div class="bh-meta">Chanson ${round?.n || 0} · ${left} restantes</div>
       <div class="bh-settings">
         <span>⏱ Chrono <button class="bh-step" onclick="App.bingoSetting('answerSec', -5)">−</button>
           <b>${gs.answerSec} s</b><button class="bh-step" onclick="App.bingoSetting('answerSec', 5)">+</button></span>
-        <span>🃏 Joker 1 sur <button class="bh-step" onclick="App.bingoSetting('jokerEvery', -1)">−</button>
-          <b>${gs.jokerEvery}</b><button class="bh-step" onclick="App.bingoSetting('jokerEvery', 1)">+</button></span>
+        <span>🃏 <button class="bh-mode" onclick="App.bingoJokerMode()" title="${esc(Bingo.JOKER_MODE_HINTS[jokerMode])}">Joker :
+          ${esc(Bingo.JOKER_MODE_NAMES[jokerMode])}</button>${jokerMode === 'off' ? '' : `
+          1 sur <button class="bh-step" onclick="App.bingoSetting('jokerEvery', -1)">−</button>
+          <b>${gs.jokerEvery}</b><button class="bh-step" onclick="App.bingoSetting('jokerEvery', 1)">+</button>`}</span>
+        <span><button class="bh-mode" onclick="App.bingoMusicMode()">🎵 Musique : ${gs.musicStop ? 's\'arrête' : 'continue'}</button></span>
       </div>`;
 
     const wheel = $('bh-wheel');
@@ -753,7 +768,8 @@ const App = (() => {
       if (!state.bingoSpinning) actions = `<button class="btn-primary" onclick="App.bingoResume()">▶ Démarrer la chanson</button>`;
     } else if (round.phase === 'answering') {
       html = _bingoCatHtml(cat, round.joker, true) +
-        (round.joker ? `<p class="bh-hint">Le plus rapide qui a bon gagne le joker : il coche n'importe quelle case !</p>` : '') +
+        (round.joker ? `<p class="bh-hint">Le plus rapide qui a bon gagne le joker : il coche n'importe quelle case !${round.jokerAll
+          ? ' Les autres qui ont bon cochent dans la catégorie.' : ''}</p>` : '') +
         `<div class="bingo-timer big"></div>`;
       actions = `<button class="btn-secondary" onclick="App.bingoReplayMusic()">🔊 Relancer la musique</button>
         <button class="btn-secondary" onclick="App.bingoReveal()">Révéler maintenant</button>`;
@@ -797,10 +813,11 @@ const App = (() => {
     if (!round?.joker) return '';
     const name = id => esc(gs.players?.[id]?.name || '?');
     const jw = _jokerWinner(ctx);
-    if (jw) return `<p class="b-joker-status">🃏 Joker gagné par <b>${name(jw)}</b> : il coche la case de son choix.</p>`;
+    const others = round.jokerAll ? ' Les autres qui ont bon cochent dans la catégorie.' : '';
+    if (jw) return `<p class="b-joker-status">🃏 Joker gagné par <b>${name(jw)}</b> : il coche la case de son choix.${others}</p>`;
     const cand = _jokerCandidate(ctx);
-    if (cand) return `<p class="b-joker-status">🃏 <b>${name(cand)}</b> a fini en ${(round.jokerTurn || 0) + 1}<sup>${round.jokerTurn ? 'e' : 'er'}</sup> : a-t-il bon ?</p>`;
-    return `<p class="b-joker-status">🃏 Personne n'a gagné le joker.</p>`;
+    if (cand) return `<p class="b-joker-status">🃏 <b>${name(cand)}</b> a fini en ${(round.jokerTurn || 0) + 1}<sup>${round.jokerTurn ? 'e' : 'er'}</sup> : a-t-il bon ?${others}</p>`;
+    return `<p class="b-joker-status">🃏 Personne n'a gagné le joker.${others}</p>`;
   }
 
   const BINGO_MARK_LABELS = { done: '✕ cochée', todo: '⌛ doit cocher', maybe: '? coche s\'il a bon', full: 'aucune case libre' };
@@ -883,14 +900,17 @@ const App = (() => {
     const cat = draw.cat;
     if (cat < 0) { toast('Plus de chansons dans le paquet', 'error'); return; }
     const since = gs.jokerSince ?? 1;
-    const joker = Bingo.nextIsJoker(since, gs.jokerEvery);
+    // Mode du joker fixé pour la manche (un changement en cours s'applique au prochain tour)
+    const jokerMode = Bingo.jokerModeOf(gs);
+    const joker = jokerMode !== 'off' && Bingo.nextIsJoker(since, gs.jokerEvery);
     const n = (gs.round?.n || gs.lastRound || 0) + 1;
     state.bingoSpinning = true;
     const ok = await _bingoUpdate({
-      round: { n, songIndex: idx, cat, joker, phase: 'spinning', timerEnd: 0, jokerTurn: 0, jokerWinner: '' },
+      round: { n, songIndex: idx, cat, joker, jokerAll: joker && jokerMode === 'all',
+        phase: 'spinning', timerEnd: 0, jokerTurn: 0, jokerWinner: '' },
       answers: null,
       songIndex: idx + 1,
-      jokerSince: joker ? 0 : since + 1,
+      jokerSince: joker ? 0 : jokerMode === 'off' ? since : since + 1,   // désactivé : le compteur s'arrête
       bag: draw.bag,
       bagDrawn: draw.drawn,
     });
@@ -955,6 +975,26 @@ const App = (() => {
 
   // Réglages pendant la partie (écran de gestion) : chrono et fréquence des jokers.
   // Le chrono s'applique au prochain « J'ai fini » qui le lance ; le joker, au prochain tour de roulette.
+  // Mode du joker (écran de gestion) : désactivé → seul le gagnant → gagnant + autres → …
+  // S'applique au prochain tour de roulette (le mode est fixé dans la manche).
+  async function bingoJokerMode() {
+    const gs = state.gameState;
+    if (!_isBingoHost(gs)) return;
+    const modes = Bingo.JOKER_MODES;
+    const next = modes[(modes.indexOf(Bingo.jokerModeOf(gs)) + 1) % modes.length];
+    if (await _bingoUpdate({ jokerMode: next })) toast(`Joker : ${Bingo.JOKER_MODE_NAMES[next]} (dès le prochain tour)`);
+  }
+
+  // Musique à la révélation (écran de gestion) : continue ↔ s'arrête, dès la prochaine révélation
+  async function bingoMusicMode() {
+    const gs = state.gameState;
+    if (!_isBingoHost(gs)) return;
+    const stop = !gs.musicStop;
+    if (await _bingoUpdate({ musicStop: stop })) {
+      toast(stop ? 'La musique s\'arrêtera à la révélation' : 'La musique continuera après la révélation');
+    }
+  }
+
   const BINGO_SETTINGS = { answerSec: { min: 5, max: 120, def: 25 }, jokerEvery: { min: 3, max: 50, def: 10 } };
   async function bingoSetting(key, delta) {
     const gs = state.gameState;
@@ -1076,7 +1116,8 @@ const App = (() => {
     const gs = state.gameState;
     if (!_isBingoHost(gs) || gs.round?.phase !== 'answering') return;
     state.bingoRevealed = gs.round.n;
-    // La musique continue après la révélation : elle s'arrête au prochain tour de roulette ou avec « ⏹ »
+    // Option « Musique » : s'arrête ici, ou continue jusqu'au prochain tour de roulette (ou « ⏹ »)
+    if (gs.musicStop) _stopBingoVideo();
     await _bingoUpdate({ 'round/phase': 'revealed' });
   }
 
@@ -1222,7 +1263,8 @@ const App = (() => {
       status = _bingoCatHtml(cat, round.joker, false);
       if (round.phase === 'answering') {
         status += `<div class="bingo-timer"></div>`;
-        if (round.joker) status += `<p class="bp-hint">Le plus rapide qui a bon coche n'importe quelle case !</p>`;
+        if (round.joker) status += `<p class="bp-hint">Le plus rapide qui a bon coche n'importe quelle case !${round.jokerAll
+          ? ' Les autres qui ont bon cochent dans la catégorie.' : ''}</p>`;
       }
     }
     // Égalité : seuls les finalistes continuent, les autres regardent
@@ -1317,7 +1359,8 @@ const App = (() => {
     if (round.open) return true;                                          // grilles ouvertes : tout est permis
     const marks = me.marks || {};
     if (Object.values(marks).some(v => v === round.n)) return false;   // déjà une case pour cette chanson
-    if (round.joker) return _jokerWinner(ctx) === state.myId && Bingo.canMark(me.grid, marks, i, round.cat, true);
+    if (round.joker && _jokerWinner(ctx) === state.myId) return Bingo.canMark(me.grid, marks, i, round.cat, true);
+    if (round.joker && !round.jokerAll) return false;                     // seul le gagnant du joker coche
     // Il faut une réponse, et qu'elle ne soit pas fausse quand le jeu peut juger (null = les joueurs jugent)
     return !!ctx.answers[state.myId] && _bingoCheckOf(ctx, state.myId) !== false && Bingo.canMark(me.grid, marks, i, round.cat, false);
   }
@@ -1327,25 +1370,28 @@ const App = (() => {
     if (round.open) return '';                                             // bandeau « Grilles ouvertes » en haut
     const markedNow = Object.values(me.marks || {}).some(v => v === round.n);
     if (markedNow) return `<p class="bp-hint">Case cochée ✓ (touche-la pour l'annuler)</p>`;
+    let jokerLine = '';
     if (round.joker) {
       const name = id => esc(gs.players?.[id]?.name || '?');
       const jw = _jokerWinner(ctx);
       if (jw === state.myId) return `<p class="bp-hint strong">🃏 Joker gagné ! Coche <b>n'importe quelle case</b>.</p>`;
-      if (jw) return `<p class="bp-hint">🃏 ${name(jw)} a gagné le joker.</p>`;
       const cand = _jokerCandidate(ctx);
       if (cand === state.myId) {
         return `<div class="bp-joker-ask"><p class="bp-hint strong">🃏 C'est à toi : as-tu la bonne réponse ?</p>
           <div class="bp-choices"><button class="bp-choice ok" onclick="App.bingoJoker(true)">✓ J'ai bon</button>
           <button class="bp-choice ko" onclick="App.bingoJoker(false)">✗ Raté</button></div></div>`;
       }
-      if (cand) return `<p class="bp-hint">🃏 ${name(cand)} vérifie sa réponse…</p>`;
-      return `<p class="bp-hint">🃏 Personne n'a gagné le joker.</p>`;
+      jokerLine = jw ? `<p class="bp-hint">🃏 ${name(jw)} a gagné le joker.</p>`
+        : cand ? `<p class="bp-hint">🃏 ${name(cand)} vérifie sa réponse…</p>`
+        : `<p class="bp-hint">🃏 Personne n'a gagné le joker.</p>`;
+      if (!round.jokerAll) return jokerLine;
+      // « Gagnant + autres » : les autres qui ont bon cochent dans la catégorie, comme d'habitude
     }
-    if (!mine) return `<p class="bp-hint">Pas de réponse pour cette chanson.</p>`;
+    if (!mine) return jokerLine + `<p class="bp-hint">Pas de réponse pour cette chanson.</p>`;
     const check = _bingoCheckOf(ctx, state.myId);
-    if (check === false) return `<p class="bp-hint">Pas de case à cocher pour cette chanson.</p>`;
-    if (check === true) return `<p class="bp-hint strong">Coche une case <span class="b-sq" style="--cat:${cat.color}" title="${esc(cat.label)}"></span></p>`;
-    return `<p class="bp-hint">Tu as bon ? Coche une case <span class="b-sq" style="--cat:${cat.color}" title="${esc(cat.label)}"></span></p>`;
+    if (check === false) return jokerLine + `<p class="bp-hint">Pas de case à cocher pour cette chanson.</p>`;
+    if (check === true) return jokerLine + `<p class="bp-hint strong">Coche une case <span class="b-sq" style="--cat:${cat.color}" title="${esc(cat.label)}"></span></p>`;
+    return jokerLine + `<p class="bp-hint">Tu as bon ? Coche une case <span class="b-sq" style="--cat:${cat.color}" title="${esc(cat.label)}"></span></p>`;
   }
 
   // Année exacte (± 2 / ± 4) : retirer une croix à un adversaire, une fois par chanson.
@@ -1450,9 +1496,10 @@ const App = (() => {
     if (marks[i] === round.n) { await _bingoUpdate({ [path]: null }); return; }   // annuler
     if (Object.values(marks).some(v => v === round.n)) { toast('Une seule case par chanson (touche ta case pour l\'annuler)', 'error'); return; }
     const ctx = _bingoCtx(gs);
-    if (round.joker && _jokerWinner(ctx) !== state.myId) { toast('Pendant un joker, seul le gagnant coche une case', 'error'); return; }
-    if (!round.joker && !ctx.answers[state.myId]) { toast('Pas de réponse pour cette chanson', 'error'); return; }
-    if (!round.joker && _bingoCheckOf(ctx, state.myId) === false) { toast('Mauvaise réponse : pas de case cette fois', 'error'); return; }
+    const jokerWon = round.joker && _jokerWinner(ctx) === state.myId;
+    if (round.joker && !jokerWon && !round.jokerAll) { toast('Pendant un joker, seul le gagnant coche une case', 'error'); return; }
+    if (!jokerWon && !ctx.answers[state.myId]) { toast('Pas de réponse pour cette chanson', 'error'); return; }
+    if (!jokerWon && _bingoCheckOf(ctx, state.myId) === false) { toast('Mauvaise réponse : pas de case cette fois', 'error'); return; }
     if (!_bingoCanTap(gs, ctx, me, i)) {
       toast(Bingo.isMarked(marks, i) ? 'Case déjà cochée' : `Choisis une case « ${ctx.cat.label} »`, 'error');
       return;
@@ -3748,7 +3795,7 @@ const App = (() => {
     updateCreateCount, onGameKindChange,
     spinBingo, bingoResume, bingoReplayMusic, bingoReveal,
     bingoSetDraft, bingoChoose, bingoFinish, bingoTapCell, bingoJoker, bingoBonus, bingoRemove,
-    bingoAnnounce, bingoEnd, bingoReplay, bingoAddSongs, bingoSetting, bingoToggleFix, bingoFixYear, bingoToggleOpen, bingoStopMusic,
+    bingoAnnounce, bingoEnd, bingoReplay, bingoAddSongs, bingoSetting, bingoToggleFix, bingoFixYear, bingoToggleOpen, bingoStopMusic, bingoJokerMode, onBingoJokerModeChange, bingoMusicMode,
     addLocalPlayer, startLocalGame, localReady,
     drawCard, _place, cancelCard,
     toggleYearCorrection, applyYearCorrection, resultNext,
