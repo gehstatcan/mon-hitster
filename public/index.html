@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
   <!-- VERSION : augmenter ?v= à chaque déploiement pour forcer le rechargement des fichiers -->
-  <link rel="stylesheet" href="css/style.css?v=2026120319" />
+  <link rel="stylesheet" href="css/style.css?v=2026120403" />
 </head>
 <body>
   <div id="app">
@@ -74,11 +74,12 @@
           Un « ? » après l'année signale une année incertaine : la ligne sera décochée par défaut.
           Rien n'est enregistré avant ta confirmation.</p>
         <textarea id="lib-import-text" rows="7" spellcheck="false"
-          placeholder="RV2niO0FSzA ; 1942 ; White Christmas — Bing Crosby&#10;8rLKWWMuUE4 ; 1987 ? ; Merry Christmas Baby — Springsteen"></textarea>
+          placeholder="RV2niO0FSzA ; 1942 ; White Christmas — Bing Crosby&#10;wfF0zHeU3Zs ; 1810 ; solo ; Für Elise — Ludwig van Beethoven&#10;8rLKWWMuUE4 ; 1987 ? ; groupe ; Merry Christmas Baby — Bruce Springsteen &amp; The E Street Band"></textarea>
         <button class="btn-secondary songs-small" onclick="App.previewImport()">Analyser</button>
         <div id="lib-import-preview"></div>
       </details>
       <div class="lib-footer">
+        <div id="lib-orphans"></div>
         <button class="btn-secondary songs-small" onclick="App.clearHistory()">Effacer l'historique des parties</button>
         <p class="lib-hint">Une chanson jouée sort moins souvent pendant 30 jours. L'historique repart aussi à zéro tout seul quand 75 % des chansons choisies ont été jouées.</p>
       </div>
@@ -227,7 +228,7 @@
         <div id="songs-summary" class="songs-summary"></div>
         <div class="songs-actions">
           <label class="songs-filter"><input type="checkbox" id="songs-only-issues" onchange="App.renderSongChecks()" /> Problèmes seulement</label>
-          <button class="btn-secondary songs-copy" onclick="App.copySongChecks()">Copier la liste</button>
+          <button id="songs-copy" class="btn-secondary songs-copy" onclick="App.copySongChecks()">Copier la liste</button>
         </div>
       </div>
       <div id="songs-list" class="songs-list"></div>
@@ -450,10 +451,10 @@
     window._fbImports = { initializeApp, getDatabase, ref, set, get, update, onValue, push, serverTimestamp, onDisconnect,
                           getAuth, signInAnonymously, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signOut };
   </script>
-  <script src="js/firebase-config.js?v=2026120319"></script>
-  <script src="js/youtube.js?v=2026120319"></script>
-  <script src="js/game.js?v=2026120319"></script>
-  <script src="js/bingo.js?v=2026120319"></script>
-  <script src="js/app.js?v=2026120319"></script>
+  <script src="js/firebase-config.js?v=2026120403"></script>
+  <script src="js/youtube.js?v=2026120403"></script>
+  <script src="js/game.js?v=2026120403"></script>
+  <script src="js/bingo.js?v=2026120403"></script>
+  <script src="js/app.js?v=2026120403"></script>
 </body>
 </html>

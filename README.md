@@ -69,7 +69,11 @@ Accueil → **🔑 Connexion admin** → **📚 Bibliothèque**.
   sur MusicBrainz (une recherche toutes les 2 secondes, chaque résultat est enregistré aussitôt).
 - **Renommer**, **Supprimer** (les chansons et leurs années restent dans la banque).
 - **Chansons** : vérifier les années, **Corriger** à la main, **🚫 Exclure** une chanson,
+  **🗑 Supprimer** une chanson de la banque (à retirer aussi de YouTube, sinon la prochaine synchro la rajoute),
   **Reprendre les échecs** (MusicBrainz indisponible) et **Relancer les introuvables**.
+- **Nettoyer les chansons sans liste (N)** : supprime de la banque les chansons qui ne sont plus dans aucune
+  liste de la bibliothèque (retirées de YouTube puis synchronisées, ou liste supprimée). Le bouton n'apparaît
+  que s'il y en a.
 - **📥 Importer des corrections d'années** : coller une ligne par chanson, vérifier l'aperçu, puis appliquer
   (voir plus bas).
 - **Effacer l'historique des parties**.

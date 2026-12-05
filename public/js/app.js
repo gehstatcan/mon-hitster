@@ -3067,11 +3067,13 @@ const App = (() => {
   function _updateLibraryStats(id) {
     const el = $('lib-stats-' + id);
     if (el && _libPlaylists[id]) el.innerHTML = _libStatsHtml(id);
+    _renderOrphans();
   }
 
   function renderLibrary() {
     const ids = Object.keys(_libPlaylists)
       .sort((a, b) => (_libPlaylists[a].name || '').localeCompare(_libPlaylists[b].name || ''));
+    _renderOrphans();
     if (!ids.length) {
       $('lib-list').innerHTML = `<p class="lib-hint">Aucune liste pour l'instant : colle le lien d'une liste ci-dessus.</p>`;
       return;
@@ -3500,6 +3502,73 @@ const App = (() => {
     }
   }
 
+  // Bouton « 🗑 Supprimer » : retire la fiche de la banque (toutes les listes, corrections comprises)
+  async function deleteSong(n) {
+    if (!_admin.isAdmin) return;
+    const row = _checkRows.find(r => r.n === n);
+    if (!row) return;
+    const d = Game.displayInfo(row.entry);
+    const others = Object.keys(row.entry.playlists || {})
+      .filter(id => id !== _openPlaylistId && _libPlaylists[id])
+      .map(id => `« ${_libPlaylists[id].name} »`);
+    const msg = `Supprimer « ${d.title} » (${d.artist}) de la banque ?\n\n` +
+      `Ses corrections seront perdues.` +
+      (others.length ? `\nElle sera aussi retirée de : ${others.join(', ')}.` : '') +
+      `\n\nSi elle est encore dans une playlist YouTube, elle reviendra à la prochaine synchronisation : ` +
+      `retire-la aussi de YouTube.`;
+    if (!confirm(msg)) return;
+    try {
+      await _multiUpdate({ ['songs/' + row.id]: null });
+      _checkRows = _checkRows.filter(r => r !== row);
+      $('scrow-' + row.n)?.remove();
+      _renderCheckSummary();
+      toast('Chanson supprimée');
+    } catch (e) {
+      console.error('Suppression refusée :', e);
+      toast('Suppression refusée : es-tu bien administrateur ?', 'error');
+    }
+  }
+
+  // Chansons de la banque qui ne sont plus dans aucune liste de la bibliothèque
+  function _orphanSongIds() {
+    return Object.entries(_libSongs)
+      .filter(([, e]) => !Object.keys(e.playlists || {}).some(id => _libPlaylists[id]))
+      .map(([id]) => id);
+  }
+
+  function _renderOrphans() {
+    const el = $('lib-orphans');
+    if (!el) return;
+    const n = _admin.isAdmin ? _orphanSongIds().length : 0;
+    el.innerHTML = n
+      ? `<button class="btn-secondary songs-small" onclick="App.cleanOrphanSongs()">Nettoyer les chansons sans liste (${n})</button>`
+      : '';
+  }
+
+  // Bouton « Nettoyer les chansons sans liste » (Bibliothèque)
+  async function cleanOrphanSongs() {
+    if (!_admin.isAdmin) return;
+    const ids = _orphanSongIds();
+    if (!ids.length) { _renderOrphans(); return; }
+    const sample = ids.slice(0, 10).map(id => {
+      const d = Game.displayInfo(_libSongs[id]);
+      return `• ${d.title} — ${d.artist}`;
+    });
+    if (ids.length > 10) sample.push(`… et ${ids.length - 10} autre(s)`);
+    const msg = `Supprimer ${ids.length} chanson(s) qui ne sont dans aucune liste de la bibliothèque ?\n\n` +
+      `${sample.join('\n')}\n\nLeurs corrections seront perdues (si une liste les rajoute plus tard, ` +
+      `l'année sera recherchée de nouveau).`;
+    if (!confirm(msg)) return;
+    try {
+      await _multiUpdate(Object.fromEntries(ids.map(id => ['songs/' + id, null])));
+      toast(`${ids.length} chanson(s) supprimée(s)`);
+    } catch (e) {
+      console.error('Nettoyage refusé :', e);
+      toast('Nettoyage refusé : es-tu bien administrateur ?', 'error');
+    }
+    _renderOrphans();
+  }
+
   function _setCheckLoading(msg) {
     $('songs-loading').style.display = msg ? 'flex' : 'none';
     if (msg) $('songs-loading-msg').textContent = msg;
@@ -3526,6 +3595,7 @@ const App = (() => {
            <button class="btn-secondary songs-small" onclick="App.saveManualYear(${row.n})">Corriger</button>
            ${status === 'checkyear' ? `<button class="btn-secondary songs-small" onclick="App.confirmYear(${row.n})">✓ C'est correct</button>` : ''}
            <button class="btn-secondary songs-small" onclick="App.toggleExclude(${row.n})">${e.excluded ? '↩ Réintégrer' : '🚫 Exclure'}</button>
+           <button class="btn-secondary songs-small" onclick="App.deleteSong(${row.n})">🗑 Supprimer</button>
          </div>`
       : '';
 
@@ -3567,7 +3637,9 @@ const App = (() => {
   }
 
   function renderSongChecks() {
-    const rows = $('songs-only-issues').checked ? _checkRows.filter(_isIssue) : _checkRows;
+    const onlyIssues = $('songs-only-issues').checked;
+    const rows = onlyIssues ? _checkRows.filter(_isIssue) : _checkRows;
+    $('songs-copy').textContent = onlyIssues ? 'Copier les problèmes' : 'Copier la liste';
     $('songs-list').innerHTML = rows.length
       ? rows.map(_renderCheckRow).join('')
       : `<p class="lib-hint">Aucune chanson à afficher.</p>`;
@@ -3725,10 +3797,13 @@ const App = (() => {
   // Copie la liste en texte tabulé (à coller dans un tableur ou dans le chat)
   async function copySongChecks() {
     if (!_checkRows.length) { toast('Rien à copier', 'error'); return; }
+    const onlyIssues = $('songs-only-issues').checked;
+    const rows = onlyIssues ? _checkRows.filter(_isIssue) : _checkRows;
+    if (!rows.length) { toast('Aucun problème à copier', 'error'); return; }
     const header = ['#', 'Titre YouTube', 'Chaîne', 'Mise en ligne', 'MB cherché', 'MB trouvé',
       'Sortie retenue', 'Année MB', 'Année banque', 'Statut', 'Lien'];
     const clean = v => String(v ?? '').replace(/[\t\n]/g, ' ');
-    const lines = _checkRows.map(r => {
+    const lines = rows.map(r => {
       const e = r.entry;
       return [
         r.n, e.title, e.artist, e.uploadYear, e.query, e.mbMatch,
@@ -3739,7 +3814,9 @@ const App = (() => {
     });
     try {
       await navigator.clipboard.writeText([header.join('\t'), ...lines].join('\n'));
-      toast('Liste copiée !');
+      toast(onlyIssues
+        ? `${rows.length} problème${rows.length > 1 ? 's' : ''} copié${rows.length > 1 ? 's' : ''} !`
+        : 'Liste copiée !');
     } catch {
       toast('Copie impossible dans ce navigateur', 'error');
     }
@@ -3804,7 +3881,7 @@ const App = (() => {
     openLibrary, addLibraryPlaylist, syncLibraryPlaylist, renameLibraryPlaylist, deleteLibraryPlaylist,
     saveLibraryRename, cancelLibraryRename, clearHistory, toggleFullscreen, saveLibraryCountry, toggleLibrarySettings,
     openPlaylistSongs, closePlaylistSongs, renderSongChecks, copySongChecks,
-    retryFailedSongs, retryNotFoundSongs, saveManualYear, toggleExclude, confirmYear,
+    retryFailedSongs, retryNotFoundSongs, saveManualYear, toggleExclude, deleteSong, cleanOrphanSongs, confirmYear,
     findArtistTypes, setArtistType,
     previewImport, updateImportCount, applyImport,
   };
