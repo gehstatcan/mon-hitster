@@ -68,9 +68,13 @@ Accueil → **🔑 Connexion admin** → **📚 Bibliothèque**.
 - **Synchroniser** : relit la liste sur YouTube, ajoute les nouvelles chansons et cherche leur année
   sur MusicBrainz (une recherche toutes les 2 secondes, chaque résultat est enregistré aussitôt).
 - **Renommer**, **Supprimer** (les chansons et leurs années restent dans la banque).
-- **Chansons** : vérifier les années, **Corriger** à la main, **🚫 Exclure** une chanson,
+- **🎻 Musique classique** : case à cocher sur chaque liste, pour la face C du Bingo (voir plus bas).
+- **Chansons** : chaque carte montre le titre YouTube, le **titre retenu** et l'**artiste retenu** (ceux que
+  le jeu affiche en partie), puis permet de vérifier les années, **Corriger** à la main, **🚫 Exclure** une chanson,
   **🗑 Supprimer** une chanson de la banque (à retirer aussi de YouTube, sinon la prochaine synchro la rajoute),
   **Reprendre les échecs** (MusicBrainz indisponible) et **Relancer les introuvables**.
+  **Copier la liste** copie un tableau séparé par des tabulations (à coller dans un tableur), avec le titre
+  et l'artiste retenus.
 - **Nettoyer les chansons sans liste (N)** : supprime de la banque les chansons qui ne sont plus dans aucune
   liste de la bibliothèque (retirées de YouTube puis synchronisées, ou liste supprimée). Le bouton n'apparaît
   que s'il y en a.
@@ -153,10 +157,17 @@ Inspiré de Hitster Bingo. Logique pure dans `public/js/bingo.js`, écrans dans 
 musique, chrono, réponses et grilles de tous. Ce n'est pas un joueur. Tous les joueurs, l'hôte compris,
 rejoignent avec leur téléphone (un onglet de navigateur = un joueur).
 
-**Grille.** 5 × 5, 5 catégories de couleur, 5 cases de chaque, mélangées au hasard, mais jamais
-3 cases de la même couleur collées à l'horizontale ou à la verticale (les diagonales sont permises). Face A (débutants) : Solo ou groupe,
-Avant X ? (X = année médiane du paquet), À 4 ans près, Décennie, À 2 ans près. Face B (experts) : Titre,
-Année exacte, Artiste, Décennie, À 3 ans près.
+**Grille.** Faces A et B : 5 × 5, 5 catégories de couleur, 5 cases de chaque. Face C : 4 × 4,
+4 catégories, 4 cases de chaque. Les cases sont mélangées au hasard, mais jamais 3 cases de la même couleur
+collées à l'horizontale ou à la verticale (les diagonales sont permises).
+
+| Face | Catégories |
+|---|---|
+| **A** (débutants) | Solo ou groupe, Avant X ? (X = année médiane du paquet), À 4 ans près, Décennie, À 2 ans près |
+| **B** (experts) | Titre, Année exacte, Nom de l'artiste ou du groupe, Décennie, À 3 ans près |
+| **C** (classique, 4 × 4) | Compositeur, Titre de l'œuvre, Période, À 20 ans près |
+
+La taille de grille et le sac de la roulette de chaque face sont dans `BOARDS`, en haut de `public/js/bingo.js`.
 
 **Une chanson.**
 1. L'écran de gestion fait tourner la roulette : une catégorie pour tout le monde, puis la musique démarre.
@@ -169,7 +180,8 @@ Année exacte, Artiste, Décennie, À 3 ans près.
    - Catégories que le jeu juge lui-même (années, décennie, Solo ou groupe, Avant X ?) : seules les
      bonnes réponses peuvent cocher. Si l'année de la banque est fausse, l'administrateur la corrige
      sur l'écran de gestion (« Corriger l'année ✎ ») : les verdicts se recalculent.
-   - Titre et artiste (face B) : les joueurs se jugent entre eux, chacun coche s'il a bon.
+   - Titre et artiste (face B), compositeur et titre de l'œuvre (face C) : les joueurs se jugent entre eux,
+     chacun coche s'il a bon.
 
 **Joker** (environ 1 chanson sur N, jamais deux de suite) : dans l'ordre des « J'ai fini », le premier qui a bon
 coche **n'importe quelle case**. Si le jeu peut juger la catégorie, il désigne ce gagnant tout seul ;
@@ -206,28 +218,53 @@ et la fréquence des **jokers** (1 sur 3 à 1 sur 50), le **mode du joker** (voi
   après que tout le monde a coché sa case. Plusieurs lignes à la même chanson : égalité, les ex aequo
   continuent seuls, le premier qui complète une nouvelle ligne gagne.
 - Fin du paquet : ajouter 30 chansons des mêmes listes, ou terminer (le plus de lignes, puis de cases).
-- **Rejouer** : mêmes joueurs, nouvelles grilles, face A ou B au choix ; le paquet continue.
+- **Rejouer** : mêmes joueurs, nouvelles grilles, face A, B ou C au choix ; le paquet continue.
+
+### Face C : musique classique
+
+Pour les listes de musique classique, où l'« artiste » de la banque est le compositeur et l'année celle
+de la composition (voir **Musique classique** plus bas).
+
+- **Période** : 4 boutons, jugés par le jeu d'après l'année de la banque. Les frontières sont
+  conventionnelles, dans `PERIODS` en haut de `public/js/bingo.js` :
+
+  | Période | Années |
+  |---|---|
+  | Baroque | avant 1750 |
+  | Classique | 1750 – 1819 |
+  | Romantique | 1820 – 1899 |
+  | Moderne | 1900 et + |
+
+  Les plages sont rappelées dans la salle d'attente, sous chaque bouton du téléphone, et l'année est
+  affichée à la révélation (« Romantique (1824) »). Une œuvre à cheval suit son année : la 9ᵉ de Beethoven
+  (1824) est romantique. Corriger l'année (banque ou écran de gestion) change aussi la période.
+- **Listes 🎻.** Une liste est marquée « Musique classique » dans la Bibliothèque (champ `classical` de
+  `playlists/<id>`). À la création, en face C, les listes 🎻 passent en tête de la liste. Un **avertissement**,
+  sans blocage, s'affiche si une liste cochée n'est pas 🎻 en face C, ou si une liste 🎻 est cochée en face A ou B.
 
 ### La roulette : un sac de billes
 
 Le hasard pur fait des séries (la même catégorie trois fois de suite) et peut oublier une couleur longtemps.
 La roulette tire donc des **billes dans un sac** :
 
-- le sac contient **25 billes**, 5 par catégorie ;
+- le sac contient **25 billes**, 5 par catégorie (face C : **16 billes**, 4 par catégorie) ;
 - chaque tour retire une bille, sans la remettre ;
-- après **10 tirages**, on remet toutes les billes dans le sac (on garde ainsi une bonne part de hasard) ;
+- après **10 tirages** (face C : **8**), on remet toutes les billes dans le sac (on garde ainsi une bonne
+  part de hasard) ;
 - si la catégorie tirée ne peut pas être posée pour cette chanson (Solo ou groupe d'un artiste au type
   inconnu), on tire parmi les autres billes et celle-là reste dans le sac.
 
-Pour changer ce comportement, modifier deux nombres en haut de la section « Roulette : le sac de billes »
-de `public/js/bingo.js` :
+Pour changer ce comportement, modifier `bagPerCat` et `bagRefillAfter` de la face voulue dans `BOARDS`,
+en haut de `public/js/bingo.js`. Exemples pour les faces A et B (5 catégories) :
 
 | Réglage | Effet |
 |---|---|
-| `BAG_PER_CAT = 5`, `BAG_REFILL_AFTER = 10` | réglage actuel : un peu moins de séries qu'au hasard pur |
-| `BAG_PER_CAT = 1`, `BAG_REFILL_AFTER = 5` | chaque catégorie exactement une fois tous les 5 tours |
-| `BAG_PER_CAT = 2`, `BAG_REFILL_AFTER = 10` | chaque catégorie exactement 2 fois tous les 10 tours |
-| `BAG_REFILL_AFTER = 1` | hasard pur |
+| `bagPerCat: 5, bagRefillAfter: 10` | réglage actuel : un peu moins de séries qu'au hasard pur |
+| `bagPerCat: 1, bagRefillAfter: 5` | chaque catégorie exactement une fois tous les 5 tours |
+| `bagPerCat: 2, bagRefillAfter: 10` | chaque catégorie exactement 2 fois tous les 10 tours |
+| `bagRefillAfter: 1` | hasard pur |
+
+Pour la face C (4 catégories), l'équivalent du réglage actuel est `bagPerCat: 4, bagRefillAfter: 8`.
 
 Le contenu du sac est gardé dans la partie (`games/<code>/bag` et `bagDrawn`) ; « Rejouer » repart d'un sac plein.
 
@@ -323,7 +360,9 @@ MusicBrainz recense des enregistrements, pas des œuvres : pour le classique, il
 - les années sont acceptées à partir de **1500** (`Game.MIN_YEAR`, et règle `songs/year` dans
   `database.rules.json`) ;
 - la plage d'années d'une partie commence à 1500 par défaut : le classique est donc inclus ;
-- au Bingo, la décennie s'écrit en entier hors du XXe siècle (« Années 1780 »).
+- au Bingo, la décennie s'écrit en entier hors du XXe siècle (« Années 1780 ») ;
+- au Bingo, la **face C** est faite pour ces listes : cocher **🎻 Musique classique** sur la liste dans la
+  Bibliothèque.
 
 ---
 

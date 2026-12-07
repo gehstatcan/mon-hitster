@@ -341,6 +341,38 @@ const App = (() => {
     const isLocal = document.querySelector('input[name="game-mode"]:checked')?.value === 'local';
     $('create-btn').textContent = bingo ? 'Créer le bingo ↗' : (isLocal ? 'Configurer les joueurs →' : 'Créer et inviter ↗');
     localStorage.setItem(GAME_KIND_KEY, bingo ? 'bingo' : 'hitster');
+    onBingoFaceChange();
+  }
+
+  function _bingoFaceChoice() {
+    const v = document.querySelector('input[name="bingo-face"]:checked')?.value;
+    return Bingo.FACE_IDS.includes(v) ? v : 'A';
+  }
+
+  // Changement de face : en face C, les listes 🎻 passent en tête (les cases cochées restent)
+  function onBingoFaceChange() {
+    if ($('create-playlists')?.querySelector('.create-pl-box')) _renderCreatePlaylists();
+    else _updateBingoFaceWarning();
+  }
+
+  // Avertissement (sans blocage) : face C sans liste 🎻, ou face A / B avec une liste 🎻
+  function _updateBingoFaceWarning(selection = _getCreateSelection().selection) {
+    const el = $('bingo-face-warn');
+    if (!el) return;
+    let msg = '';
+    if (_gameKind() === 'bingo' && selection.length) {
+      const isClassical = s => !!_createData.playlists?.[s.id]?.classical;
+      const face = _bingoFaceChoice();
+      if (face === 'C' && !selection.every(isClassical)) {
+        msg = selection.some(isClassical)
+          ? '⚠ La face C est faite pour la musique classique : certaines listes cochées ne sont pas 🎻.'
+          : '⚠ La face C est faite pour la musique classique : coche une liste 🎻.';
+      } else if (face !== 'C' && selection.some(isClassical)) {
+        msg = 'ℹ Une liste cochée est de la musique classique 🎻 : la face C est plus adaptée.';
+      }
+    }
+    el.textContent = msg;
+    el.style.display = msg ? '' : 'none';
   }
 
   // Création : explication du mode de joker choisi ; « 1 chanson sur N » masqué si désactivé
@@ -352,7 +384,7 @@ const App = (() => {
 
   async function _createBingoGame() {
     const clamp = (v, lo, hi, def) => Math.max(lo, Math.min(hi, parseInt(v) || def));
-    const face = document.querySelector('input[name="bingo-face"]:checked')?.value === 'B' ? 'B' : 'A';
+    const face = _bingoFaceChoice();
     const answerSec = clamp($('opt-bingo-sec').value, 5, 120, 25);
     const jokerEvery = clamp($('opt-bingo-joker').value, 3, 50, 10);
     const jokerMode = Bingo.JOKER_MODES.includes($('opt-bingo-joker-mode').value) ? $('opt-bingo-joker-mode').value : 'solo';
@@ -406,7 +438,8 @@ const App = (() => {
     const host = _isBingoHost(gs);
     $('lobby-players').innerHTML = `
       <div class="bingo-lobby-info">🎱 Bingo musical · ${esc(Bingo.FACE_NAMES[gs.face] || '')}</div>
-      ${_bingoDeckSizeHtml(gs)}` +
+      ${_bingoDeckSizeHtml(gs)}
+      ${gs.face === 'C' ? _bingoPeriodsHtml() : ''}` +
       (players.length
         ? players.map(p => `
           <div class="player-row">
@@ -431,6 +464,14 @@ const App = (() => {
       : `<p class="bingo-deck-size">🃏 ${n} chansons dans le paquet</p>`;
   }
 
+  // Face C : les périodes et leurs années (salle d'attente)
+  function _bingoPeriodsHtml() {
+    return `<div class="bingo-periods">
+        <div class="bingo-periods-title">🎻 Les périodes (année de composition)</div>
+        ${Bingo.PERIODS.map(p => `<div class="bingo-period"><b>${esc(p.name)}</b><span>${esc(Bingo.periodRange(p.name))}</span></div>`).join('')}
+      </div>`;
+  }
+
   // Lancement : une grille différente pour chaque joueur
   async function _startBingoGame() {
     const gs = state.gameState;
@@ -439,7 +480,7 @@ const App = (() => {
     if (!ids.length) { toast('Il faut au moins un joueur', 'error'); return; }
     const changes = { status: 'playing' };
     ids.forEach(id => {
-      changes[`players/${id}/grid`] = Bingo.makeGrid();
+      changes[`players/${id}/grid`] = Bingo.makeGrid(gs.face);
       changes[`players/${id}/marks`] = null;
     });
     try {
@@ -583,8 +624,9 @@ const App = (() => {
   // Grille : cases colorées par catégorie ; « ✕ » sur les cases cochées.
   // opts : { labels, tap (nom de la fonction App), canTap(i), roundN }
   function _bingoGridHtml(grid, marks, cats, opts = {}) {
-    if (!Array.isArray(grid) || grid.length !== Bingo.CELLS) return '<p class="lib-hint">Grille absente.</p>';
-    const winning = new Set(Bingo.completedLines(marks).flat());
+    const size = Bingo.gridSize(grid);
+    if (!Array.isArray(grid) || grid.length !== size * size) return '<p class="lib-hint">Grille absente.</p>';
+    const winning = new Set(Bingo.completedLines(marks, size).flat());
     return grid.map((c, i) => {
       const cat = cats[c];
       const marked = Bingo.isMarked(marks, i);
@@ -606,6 +648,9 @@ const App = (() => {
         <span class="bl-dot" style="background:${c.color}"></span>${esc(c.label)}</div>`).join('');
   }
 
+  // Nombre de colonnes d'une grille (4 pour la face C, 5 sinon), pour le CSS
+  function _gridSizeStyle(grid) { return `--size:${Bingo.gridSize(grid)}`; }
+
   // Bandeau de la catégorie en cours
   function _bingoCatHtml(cat, joker, big) {
     if (!cat) return '';
@@ -622,7 +667,7 @@ const App = (() => {
     const typeTxt = song.type === 'groupe' ? 'Groupe' : song.type === 'solo' ? 'Solo' : '';
     return `<div class="b-truth" style="--cat:${cat.color}">
         <div class="b-truth-k">Réponse</div>
-        <div class="b-truth-v">${esc(Bingo.answerText(cat, song, gs.pivot))}</div>
+        <div class="b-truth-v">${esc(Bingo.answerText(cat, song, gs.pivot))}${cat.id === 'period' && song.year ? ` <span class="b-truth-y">(${song.year})</span>` : ''}</div>
         <div class="b-song">
           ${song.thumb ? `<img class="b-thumb" src="${esc(song.thumb)}" alt="" />` : ''}
           <div>
@@ -666,7 +711,7 @@ const App = (() => {
       ? 'Plus de chansons dans le paquet : victoire au plus grand nombre de lignes, puis de cases cochées.'
       : 'Ligne complète !';
     const rows = Bingo.ranking(gs.players, winners).map((p, i) => {
-      const lines = Bingo.lineCount(p.marks), cells = Bingo.markCount(p.marks);
+      const lines = Bingo.playerLines(p), cells = Bingo.playerMarks(p);
       return `<div class="be-row${winners.includes(p.id) ? ' win' : ''}">
           <span class="bh-rank">${i + 1}</span><span class="pr-dot" style="background:${p.color}"></span>
           <span class="bh-ans-name">${esc(p.name)}</span>
@@ -677,11 +722,11 @@ const App = (() => {
     const boards = winners.map(id => {
       const p = gs.players[id];
       return `<div class="bingo-board has-bingo"><div class="bb-name"><span class="pr-dot" style="background:${p.color}"></span>${esc(p.name)}</div>
-        <div class="bingo-grid mini">${_bingoGridHtml(p.grid, p.marks, ctx.cats, {})}</div></div>`;
+        <div class="bingo-grid mini" style="${_gridSizeStyle(p.grid)}">${_bingoGridHtml(p.grid, p.marks, ctx.cats, {})}</div></div>`;
     }).join('');
     const actions = host
       ? `<p class="be-reason">Rejouer avec les mêmes joueurs et de nouvelles grilles :</p>
-         <div class="be-replay">${['A', 'B'].map(f => `
+         <div class="be-replay">${Bingo.FACE_IDS.map(f => `
            <button class="${gs.face === f ? 'btn-primary' : 'btn-secondary'}" onclick="App.bingoReplay('${f}')">
              🔁 ${esc(Bingo.FACE_NAMES[f])}</button>`).join('')}</div>
          <button class="btn-secondary" onclick="App.go('home')">Accueil</button>`
@@ -724,10 +769,10 @@ const App = (() => {
       </div>`;
 
     const wheel = $('bh-wheel');
-    if (!wheel.dataset.ready) {
+    if (wheel.dataset.face !== gs.face) {           // redessinée si « Rejouer » change de face (4 ou 5 couleurs)
       const step = 360 / cats.length;
       wheel.style.background = `conic-gradient(${cats.map((c, i) => `${c.color} ${i * step}deg ${(i + 1) * step}deg`).join(', ')})`;
-      wheel.dataset.ready = '1';
+      wheel.dataset.face = gs.face;
     }
     const shown = round && round.phase !== 'spinning';
     $('bingo-legend-host').innerHTML = _bingoLegendHtml(cats, shown ? round.cat : -1);
@@ -800,10 +845,10 @@ const App = (() => {
     $('bh-actions').innerHTML = actions;
     $('bh-answers').innerHTML = _bingoHostAnswersHtml(gs, ctx);
     $('bingo-boards').innerHTML = ctx.players.map(p => `
-      <div class="bingo-board${Bingo.hasBingo(p.marks) ? ' has-bingo' : ''}${finalists && !finalists.includes(p.id) ? ' out' : ''}">
+      <div class="bingo-board${Bingo.playerLines(p) ? ' has-bingo' : ''}${finalists && !finalists.includes(p.id) ? ' out' : ''}">
         <div class="bb-name"><span class="pr-dot" style="background:${p.color}"></span>${esc(p.name)}
-          <span class="bb-count">${Bingo.markCount(p.marks)} / ${Bingo.CELLS}</span></div>
-        <div class="bingo-grid mini">${_bingoGridHtml(p.grid, p.marks, cats, { roundN: round?.n })}</div>
+          <span class="bb-count">${Bingo.playerMarks(p)} / ${p.grid?.length || Bingo.CELLS}</span></div>
+        <div class="bingo-grid mini" style="${_gridSizeStyle(p.grid)}">${_bingoGridHtml(p.grid, p.marks, cats, { roundN: round?.n })}</div>
       </div>`).join('');
     _bingoHostAuto(gs);
   }
@@ -961,7 +1006,7 @@ const App = (() => {
       return;
     }
     const finalists = {};
-    pending.forEach(id => { finalists[id] = Bingo.lineCount(gs.players[id].marks); });
+    pending.forEach(id => { finalists[id] = Bingo.playerLines(gs.players[id]); });
     if (await _bingoUpdate({ finalists })) toast('Égalité ! Les finalistes continuent seuls');
   }
 
@@ -1055,13 +1100,13 @@ const App = (() => {
     if (!_isBingoHost(gs) || gs.status !== 'finished') return;
     const changes = {
       status: 'playing', round: null, answers: null, finalists: null, winners: null, endReason: null,
-      face: face === 'B' ? 'B' : face === 'A' ? 'A' : gs.face,
+      face: Bingo.FACE_IDS.includes(face) ? face : gs.face,
       bag: null, bagDrawn: 0,                        // sac de billes neuf
       gameNo: (gs.gameNo || 1) + 1,
       lastRound: gs.round?.n || gs.lastRound || 0,   // les numéros de manche continuent (cases cochées, brouillons)
     };
     Object.keys(gs.players || {}).forEach(id => {
-      changes[`players/${id}/grid`] = Bingo.makeGrid();
+      changes[`players/${id}/grid`] = Bingo.makeGrid(changes.face);
       changes[`players/${id}/marks`] = null;
     });
     await _bingoUpdate(changes);
@@ -1125,7 +1170,7 @@ const App = (() => {
   function _spinWheel(catIndex) {
     const w = $('bh-wheel');
     if (!w) return;
-    const step = 360 / Bingo.COLORS.length;
+    const step = 360 / Bingo.categories(state.gameState?.face).length;
     const current = state.wheelAngle || 0;
     const jitter = (Math.random() - 0.5) * step * 0.6;
     const target = current - (current % 360) + 360 * 5 + (360 - (catIndex * step + step / 2)) + jitter;
@@ -1241,7 +1286,7 @@ const App = (() => {
     $('bp-host-away').innerHTML = gs.hostOnline === false
       ? `<div class="bp-host-away">⚠ L'écran de gestion est déconnecté. La partie reprendra à son retour.</div>` : '';
     $('bingo-me').innerHTML = `<span class="pr-dot" style="background:${me.color}"></span>${esc(me.name)}
-      <span class="bb-count">${Bingo.markCount(me.marks)} / ${Bingo.CELLS}</span>`;
+      <span class="bb-count">${Bingo.playerMarks(me)} / ${me.grid?.length || Bingo.CELLS}</span>`;
 
     // Nouvelle manche : on oublie le brouillon
     if (round && state.bingoDraftRound !== round.n) {
@@ -1301,6 +1346,7 @@ const App = (() => {
     const answering = round && round.phase !== 'revealed';
     const grid = $('bingo-grid');
     grid.className = 'bingo-grid ' + (answering ? 'small' : 'big');
+    grid.style.setProperty('--size', Bingo.gridSize(me.grid));
     const canTap = round?.phase === 'revealed' ? i => _bingoCanTap(gs, ctx, me, i) : null;
     grid.innerHTML = _bingoGridHtml(me.grid, me.marks, cats, {
       labels: !answering, roundN: round?.n, canTap,
@@ -1332,7 +1378,11 @@ const App = (() => {
     const draft = state.bingoDraft || '';
     let field = '';
     if (cat.answer === 'text') {
-      field = `<textarea id="bp-input" class="bp-text" rows="2" maxlength="80" placeholder="${cat.id === 'title' ? 'Titre de la chanson…' : 'Artiste ou groupe…'}"
+      const classical = gs.face === 'C';
+      const placeholder = cat.id === 'title'
+        ? (classical ? "Titre de l'œuvre…" : 'Titre de la chanson…')
+        : (classical ? 'Nom du compositeur…' : "Nom de l'artiste ou du groupe…");
+      field = `<textarea id="bp-input" class="bp-text" rows="2" maxlength="80" placeholder="${placeholder}"
         oninput="App.bingoSetDraft(this.value)">${esc(draft)}</textarea>`;
     } else if (cat.answer === 'year') {
       field = `<input id="bp-input" class="bp-year" type="number" inputmode="numeric" min="${Game.MIN_YEAR}" max="2100" placeholder="Année"
@@ -1340,9 +1390,12 @@ const App = (() => {
     } else {
       const choices = cat.answer === 'decade'
         ? Bingo.decadesOf(gs.songs).map(d => ({ v: String(d), label: Bingo.decadeLabel(d) }))
-        : cat.choices.map(c => ({ v: c, label: c }));
-      field = `<div class="bp-choices${choices.length > 2 ? ' many' : ''}">${choices.map(c =>
-        `<button class="bp-choice${draft === c.v ? ' sel' : ''}" data-v="${esc(c.v)}" onclick="App.bingoChoose('${esc(c.v)}')">${esc(c.label)}</button>`).join('')}</div>`;
+        : cat.choices.map(c => ({ v: c, label: c, sub: cat.id === 'period' ? Bingo.periodRange(c) : '' }));
+      // Période : 4 boutons en 2 × 2, avec les années sous le nom
+      const cls = cat.id === 'period' ? '' : choices.length > 2 ? ' many' : '';
+      field = `<div class="bp-choices${cls}">${choices.map(c =>
+        `<button class="bp-choice${draft === c.v ? ' sel' : ''}" data-v="${esc(c.v)}" onclick="App.bingoChoose('${esc(c.v)}')">${esc(c.label)}${
+          c.sub ? `<span class="bp-choice-sub">${esc(c.sub)}</span>` : ''}</button>`).join('')}</div>`;
     }
     return `${field}<button class="btn-primary bp-done" onclick="App.bingoFinish()">J'ai fini ✋</button>`;
   }
@@ -1411,10 +1464,10 @@ const App = (() => {
       return `<button class="btn-secondary bp-bonus-btn" onclick="App.bingoBonus()">🎯 Année exacte ! Retirer une croix à un adversaire</button>`;
     }
     const others = ctx.players.filter(p => p.id !== state.myId);
-    const boards = others.map(p => Bingo.markCount(p.marks)
+    const boards = others.map(p => Bingo.playerMarks(p)
       ? `<div class="bingo-board">
           <div class="bb-name"><span class="pr-dot" style="background:${p.color}"></span>${esc(p.name)}</div>
-          <div class="bingo-grid mini tappable">${p.grid.map((c, i) => Bingo.isMarked(p.marks, i)
+          <div class="bingo-grid mini tappable" style="${_gridSizeStyle(p.grid)}">${p.grid.map((c, i) => Bingo.isMarked(p.marks, i)
             ? `<div class="bg-cell marked can" style="--cat:${ctx.cats[c].color}" onclick="App.bingoRemove('${p.id}', ${i})"><span class="bg-x">✕</span></div>`
             : `<div class="bg-cell" style="--cat:${ctx.cats[c].color}"></div>`).join('')}</div>
         </div>` : '').join('');
@@ -1481,13 +1534,14 @@ const App = (() => {
     const me = gs?.players?.[state.myId];
     if (!round || round.phase !== 'revealed' || !me || !_bingoIsActive(gs)) return;
     const marks = me.marks || {};
+    const size = Bingo.gridSize(me.grid);
     const path = `players/${state.myId}/marks/${i}`;
     if (round.open) {
       // Grilles ouvertes : on ajoute ou retire n'importe quelle croix. Une croix de correction vaut
       // -n (et non n) : elle ne compte pas comme « la case de cette chanson » une fois les grilles fermées.
       if (Bingo.isMarked(marks, i)) { await _bingoUpdate({ [path]: null }); return; }
       const ok = await _bingoUpdate({ [path]: -round.n });
-      if (ok && Bingo.lineCount({ ...marks, [i]: -round.n }) > Bingo.lineCount(marks)) {
+      if (ok && Bingo.lineCount({ ...marks, [i]: -round.n }, size) > Bingo.lineCount(marks, size)) {
         toast('🎉 Ligne complète ! Crie « HITSTER ! »');
         try { navigator.vibrate?.([200, 80, 200, 80, 400]); } catch {}
       }
@@ -1505,7 +1559,7 @@ const App = (() => {
       return;
     }
     const ok = await _bingoUpdate({ [path]: round.n });
-    if (ok && Bingo.lineCount({ ...marks, [i]: round.n }) > Bingo.lineCount(marks)) {
+    if (ok && Bingo.lineCount({ ...marks, [i]: round.n }, size) > Bingo.lineCount(marks, size)) {
       toast('🎉 Ligne complète ! Crie « HITSTER ! »');
       try { navigator.vibrate?.([200, 80, 200, 80, 400]); } catch {}
     }
@@ -1578,8 +1632,11 @@ const App = (() => {
   }
 
   function _renderCreatePlaylists() {
-    const ids = Object.keys(_createData.playlists)
-      .sort((a, b) => (_createData.playlists[a].name || '').localeCompare(_createData.playlists[b].name || ''));
+    // Bingo face C : les listes 🎻 (musique classique) d'abord
+    const classicalFirst = _gameKind() === 'bingo' && _bingoFaceChoice() === 'C';
+    const pl = _createData.playlists;
+    const ids = Object.keys(pl).sort((a, b) =>
+      (classicalFirst ? (!!pl[b].classical - !!pl[a].classical) : 0) || (pl[a].name || '').localeCompare(pl[b].name || ''));
     if (!ids.length) {
       $('create-playlists').innerHTML = `<p class="lib-hint">Aucune liste dans la bibliothèque pour l'instant.
         L'administrateur doit en ajouter (accueil → 📚 Bibliothèque).</p>`;
@@ -1599,7 +1656,7 @@ const App = (() => {
           <label class="create-pl-check">
             <input type="checkbox" class="create-pl-box" data-id="${id}" ${checked.has(id) ? 'checked' : ''}
               onchange="App.updateCreateCount()" />
-            <span><b>${esc(p.name)}</b> <span class="create-pl-n">${n} chansons</span></span>
+            <span><b>${esc(p.name)}</b>${p.classical ? ' 🎻' : ''} <span class="create-pl-n">${n} chansons</span></span>
           </label>
           <input type="number" class="create-pl-pct" data-id="${id}" min="1" max="100" placeholder="%"
             value="${pcts[id] || ''}" oninput="App.updateCreateCount()" />
@@ -1624,6 +1681,7 @@ const App = (() => {
     const pcts = {};
     selection.forEach(s => { if (s.pct) pcts[s.id] = s.pct; });
     localStorage.setItem(CREATE_PREFS_KEY, JSON.stringify({ ids: selection.map(s => s.id), pcts }));
+    _updateBingoFaceWarning(selection);
     const el = $('create-count');
     if (!el) return;
     if (!selection.length) { el.textContent = 'Coche au moins une liste.'; return; }
@@ -3083,7 +3141,7 @@ const App = (() => {
       return `
         <div class="lib-card">
           <div class="lib-card-head">
-            <div class="lib-name">${esc(p.name)}</div>
+            <div class="lib-name">${esc(p.name)}${p.classical ? ' <span class="lib-classical-badge" title="Musique classique">🎻</span>' : ''}</div>
             <button class="lib-icon" title="Renommer" onclick="App.renameLibraryPlaylist('${id}')">✎</button>
             <button class="lib-icon" title="Supprimer" onclick="App.deleteLibraryPlaylist('${id}')">🗑</button>
           </div>
@@ -3095,12 +3153,31 @@ const App = (() => {
           </div>
           ${p.ytName && p.ytName !== p.name ? `<div class="lib-ytname">Sur YouTube : ${esc(p.ytName)}</div>` : ''}
           <div id="lib-stats-${id}">${_libStatsHtml(id)}</div>
+          <label class="lib-classical">
+            <input type="checkbox" ${p.classical ? 'checked' : ''} onchange="App.setPlaylistClassical('${id}', this.checked)" />
+            🎻 Musique classique <span class="lib-classical-hint">(face C du bingo)</span>
+          </label>
           <div class="lib-actions">
             <button class="btn-primary lib-main-btn" onclick="App.openPlaylistSongs('${id}')">Chansons</button>
             <button class="btn-secondary lib-main-btn" onclick="App.syncLibraryPlaylist('${id}')">Synchroniser</button>
           </div>
         </div>`;
     }).join('');
+  }
+
+  // Case « 🎻 Musique classique » d'une liste (sert à la face C du bingo)
+  async function setPlaylistClassical(plId, on) {
+    if (!_admin.isAdmin || !_libPlaylists[plId]) return;
+    try {
+      await _multiUpdate({ [`playlists/${plId}/classical`]: on ? true : null });
+      if (on) _libPlaylists[plId].classical = true; else delete _libPlaylists[plId].classical;
+      if (_createData.playlists?.[plId]) _createData.playlists[plId] = { ..._libPlaylists[plId] };
+      toast(on ? '🎻 Liste marquée « musique classique »' : 'Liste retirée de la musique classique');
+    } catch (e) {
+      console.error('Changement refusé :', e);
+      toast('Changement refusé : es-tu bien administrateur ?', 'error');
+    }
+    renderLibrary();
   }
 
   async function addLibraryPlaylist() {
@@ -3605,6 +3682,7 @@ const App = (() => {
           <span class="sc-num">${row.n}</span>
           <a class="sc-yt-title" href="${ytUrl}" target="_blank" rel="noopener">${esc(e.title)}</a>
         </div>
+        ${line('Titre retenu :', `<strong>${esc(Game.displayInfo(e).title) || '—'}</strong>`)}
         ${line('Chaîne :', esc(e.artist) || '—')}
         ${details}
         ${_renderArtistType(row)}
@@ -3800,13 +3878,14 @@ const App = (() => {
     const onlyIssues = $('songs-only-issues').checked;
     const rows = onlyIssues ? _checkRows.filter(_isIssue) : _checkRows;
     if (!rows.length) { toast('Aucun problème à copier', 'error'); return; }
-    const header = ['#', 'Titre YouTube', 'Chaîne', 'Mise en ligne', 'MB cherché', 'MB trouvé',
-      'Sortie retenue', 'Année MB', 'Année banque', 'Statut', 'Lien'];
+    const header = ['#', 'Titre YouTube', 'Chaîne', 'Titre retenu', 'Artiste retenu', 'Mise en ligne',
+      'MB cherché', 'MB trouvé', 'Sortie retenue', 'Année MB', 'Année banque', 'Statut', 'Lien'];
     const clean = v => String(v ?? '').replace(/[\t\n]/g, ' ');
     const lines = rows.map(r => {
       const e = r.entry;
+      const shown = Game.displayInfo(e);   // ce que le jeu affiche vraiment
       return [
-        r.n, e.title, e.artist, e.uploadYear, e.query, e.mbMatch,
+        r.n, e.title, e.artist, shown.title, shown.artist, e.uploadYear, e.query, e.mbMatch,
         e.mbKind ? `${e.mbKind}${e.mbRelease ? ' « ' + e.mbRelease + ' »' : ''}` : '',
         e.mbYear || '', e.year || '', CHECK_LABELS[_rowStatus(r)] || '',
         `https://www.youtube.com/watch?v=${r.id}`,
@@ -3869,7 +3948,7 @@ const App = (() => {
   return {
     go, showCreate, showJoin, stepWin, startOAuth,
     createGame, joinGame, shareCode, startGame,
-    updateCreateCount, onGameKindChange,
+    updateCreateCount, onGameKindChange, onBingoFaceChange, setPlaylistClassical,
     spinBingo, bingoResume, bingoReplayMusic, bingoReveal,
     bingoSetDraft, bingoChoose, bingoFinish, bingoTapCell, bingoJoker, bingoBonus, bingoRemove,
     bingoAnnounce, bingoEnd, bingoReplay, bingoAddSongs, bingoSetting, bingoToggleFix, bingoFixYear, bingoToggleOpen, bingoStopMusic, bingoJokerMode, onBingoJokerModeChange, bingoMusicMode,

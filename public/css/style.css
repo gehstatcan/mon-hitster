@@ -1507,8 +1507,8 @@ span.lib-chip { cursor: default; }
 #opt-bingo-joker-hint { margin-top: 4px; }
 .bingo-lobby-info { font-weight: 700; color: var(--accent-light); margin-bottom: 8px; }
 
-/* Grille : 5 × 5, chaque case teintée par la couleur de sa catégorie (--cat) */
-.bingo-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+/* Grille : 5 × 5 (4 × 4 pour la face C, --size), chaque case teintée par la couleur de sa catégorie (--cat) */
+.bingo-grid { display: grid; grid-template-columns: repeat(var(--size, 5), 1fr); gap: 6px; }
 .bg-cell {
   position: relative; aspect-ratio: 1; border-radius: 10px;
   background: color-mix(in srgb, var(--cat) 30%, var(--surface));
@@ -1663,6 +1663,7 @@ span.lib-chip { cursor: default; }
   background: var(--surface); color: var(--text); border: 2px solid var(--border-strong);
   border-radius: var(--radius); padding: 18px 8px; font-size: 22px; font-weight: 800; cursor: pointer;
 }
+.bp-choice-sub { display: block; font-size: 12px; font-weight: 600; opacity: 0.75; margin-top: 2px; }
 .bp-choice.sel { background: var(--accent); border-color: #fff; color: #fff; }
 .bp-choice.ok { border-color: var(--success); color: var(--success); }
 .bp-choice.ko { border-color: var(--danger); color: var(--danger); }
@@ -1768,3 +1769,17 @@ span.lib-chip { cursor: default; }
 }
 .bh-mode:hover { border-color: var(--accent); }
 .be-replay { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+/* Face C : périodes (salle d'attente) et année à la révélation */
+.bingo-periods { margin: 4px 0 12px; padding: 10px 14px; border-radius: 12px;
+  background: var(--surface); border: 1px solid var(--border, rgba(255,255,255,0.12)); }
+.bingo-periods-title { font-weight: 700; margin-bottom: 6px; color: var(--text); }
+.bingo-period { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; padding: 2px 0; }
+.bingo-period span { color: var(--text-muted); }
+.b-truth-y { font-size: 0.6em; font-weight: 700; opacity: 0.8; }
+
+/* Listes « musique classique » (face C du bingo) */
+.lib-classical { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--text); cursor: pointer; margin-top: 4px; }
+.lib-classical-hint { color: var(--text-muted); font-size: 12px; }
+.lib-classical-badge { font-size: 0.85em; }
+.bingo-face-warn { color: var(--warning, #ffb020); font-weight: 600; }

@@ -13,13 +13,34 @@
 
 const Bingo = (() => {
 
-  const SIZE = 5;                 // grille 5 × 5
+  const SIZE = 5;                 // grille par défaut : 5 × 5 (faces A et B)
   const CELLS = SIZE * SIZE;
 
-  // Une couleur par catégorie (même position dans les deux faces)
+  // Une couleur par catégorie (même position dans toutes les faces ; la face C n'utilise que les 4 premières)
   const COLORS = ['#8b5cff', '#ff3d9a', '#2ec4b6', '#ffb020', '#3fa7ff'];
 
-  // answer : 'choice' (deux boutons), 'year' (année), 'decade' (décennie), 'text' (saisie libre)
+  // Périodes de la musique classique, d'après l'année de composition (frontières conventionnelles)
+  const PERIODS = [
+    { name: 'Baroque',    until: 1750 },
+    { name: 'Classique',  until: 1820 },
+    { name: 'Romantique', until: 1900 },
+    { name: 'Moderne',    until: Infinity },
+  ];
+  function periodOf(year) {
+    if (!(year > 0)) return '';
+    return PERIODS.find(p => year < p.until).name;
+  }
+  // Plage d'années d'une période, pour l'afficher : « avant 1750 », « 1750 – 1819 », « 1900 et + »
+  function periodRange(name) {
+    const i = PERIODS.findIndex(p => p.name === name);
+    if (i < 0) return '';
+    const from = i > 0 ? PERIODS[i - 1].until : null, until = PERIODS[i].until;
+    if (from === null) return `avant ${until}`;
+    if (until === Infinity) return `${from} et +`;
+    return `${from} – ${until - 1}`;
+  }
+
+  // answer : 'choice' (boutons), 'year' (année), 'decade' (décennie), 'text' (saisie libre)
   // tolerance : écart accepté en années ; exactBonus : l'année exacte permet de retirer une croix
   const FACES = {
     A: [
@@ -32,23 +53,51 @@ const Bingo = (() => {
     B: [
       { id: 'title',  label: 'Titre de la chanson', short: 'Titre',    answer: 'text' },
       { id: 'exact',  label: 'Année exacte',        short: 'Année',    answer: 'year', tolerance: 0 },
-      { id: 'artist', label: 'Artiste ou groupe',   short: 'Artiste',  answer: 'text' },
+      { id: 'artist', label: "Nom de l'artiste ou du groupe", short: 'Artiste',  answer: 'text' },
       { id: 'decade', label: 'Décennie',            short: 'Décennie', answer: 'decade' },
       { id: 'near3',  label: 'À 3 ans près',        short: '± 3 ans',  answer: 'year', tolerance: 3 },
     ],
+    // Musique classique : l'« artiste » de la banque est le compositeur, l'année est celle de la composition
+    C: [
+      { id: 'artist', label: 'Compositeur',        short: 'Compositeur', answer: 'text' },
+      { id: 'title',  label: "Titre de l'œuvre",   short: 'Œuvre',    answer: 'text' },
+      { id: 'period', label: 'Période',            short: 'Période',  answer: 'choice', choices: PERIODS.map(p => p.name) },
+      { id: 'near20', label: 'À 20 ans près',      short: '± 20 ans', answer: 'year', tolerance: 20 },
+    ],
   };
 
-  const FACE_NAMES = { A: 'Face A : débutants', B: 'Face B : experts' };
+  const FACE_NAMES = { A: 'Face A : débutants', B: 'Face B : experts', C: 'Face C : classique' };
+  const FACE_IDS = Object.keys(FACES);
 
-  // Les 12 lignes gagnantes : 5 rangées, 5 colonnes, 2 diagonales (indices 0 à 24)
-  const LINES = (() => {
+  // Taille de grille et sac de la roulette, par face. Grille de size × size cases,
+  // autant de cases par catégorie (size × size / nombre de catégories).
+  // Sac : bagPerCat billes par catégorie, remis à neuf après bagRefillAfter tirages (voir plus bas).
+  const BOARDS = {
+    A: { size: 5, bagPerCat: 5, bagRefillAfter: 10 },
+    B: { size: 5, bagPerCat: 5, bagRefillAfter: 10 },
+    C: { size: 4, bagPerCat: 4, bagRefillAfter: 8 },
+  };
+  function boardOf(face) { return BOARDS[face] || BOARDS.A; }
+  function sizeOf(face) { return boardOf(face).size; }
+  // Taille d'une grille déjà tirée (16 cases → 4, 25 → 5)
+  function gridSize(grid) {
+    const s = Math.round(Math.sqrt(Array.isArray(grid) ? grid.length : 0));
+    return s >= 3 ? s : SIZE;
+  }
+
+  // Lignes gagnantes d'une grille size × size : rangées, colonnes, 2 diagonales
+  // (5 × 5 : 12 lignes, indices 0 à 24 ; 4 × 4 : 10 lignes, indices 0 à 15)
+  const _lines = {};
+  function linesOf(size = SIZE) {
+    if (_lines[size]) return _lines[size];
     const lines = [];
-    for (let r = 0; r < SIZE; r++) lines.push([...Array(SIZE)].map((_, c) => r * SIZE + c));
-    for (let c = 0; c < SIZE; c++) lines.push([...Array(SIZE)].map((_, r) => r * SIZE + c));
-    lines.push([...Array(SIZE)].map((_, i) => i * SIZE + i));
-    lines.push([...Array(SIZE)].map((_, i) => i * SIZE + (SIZE - 1 - i)));
-    return lines;
-  })();
+    for (let r = 0; r < size; r++) lines.push([...Array(size)].map((_, c) => r * size + c));
+    for (let c = 0; c < size; c++) lines.push([...Array(size)].map((_, r) => r * size + c));
+    lines.push([...Array(size)].map((_, i) => i * size + i));
+    lines.push([...Array(size)].map((_, i) => i * size + (size - 1 - i)));
+    return (_lines[size] = lines);
+  }
+  const LINES = linesOf(SIZE);
 
   // ── Catégories ──
 
@@ -91,19 +140,21 @@ const Bingo = (() => {
 
   // ── Roulette : le sac de billes ──
   // Le hasard pur fait des séries (la même couleur 3 fois de suite) et peut oublier une couleur longtemps.
-  // On tire donc des billes dans un sac : BAG_PER_CAT billes de chaque catégorie (5 × 5 = 25 billes),
-  // sans remise. Après BAG_REFILL_AFTER tirages (10), on remet toutes les billes : un peu de place au hasard,
-  // sans longues séries. Pour changer le comportement, il suffit de modifier ces deux nombres :
-  //   BAG_PER_CAT = 1 et BAG_REFILL_AFTER = 5 → chaque catégorie exactement une fois tous les 5 tours ;
-  //   BAG_REFILL_AFTER = 1 → hasard pur.
+  // On tire donc des billes dans un sac : bagPerCat billes de chaque catégorie, sans remise
+  // (faces A et B : 5 × 5 = 25 billes ; face C : 4 × 4 = 16 billes). Après bagRefillAfter tirages
+  // (10, ou 8 pour la face C), on remet toutes les billes : un peu de place au hasard, sans longues séries.
+  // Pour changer le comportement, il suffit de modifier ces nombres dans BOARDS (plus haut) :
+  //   bagPerCat = 1 et bagRefillAfter = nombre de catégories → chaque catégorie exactement une fois par tour ;
+  //   bagRefillAfter = 1 → hasard pur.
   // Si la bille tirée ne peut pas être posée pour cette chanson (Solo/groupe d'un artiste inconnu),
   // on tire parmi les autres billes et celle-là reste dans le sac.
-  const BAG_PER_CAT = 5;
-  const BAG_REFILL_AFTER = 10;
+  const BAG_PER_CAT = BOARDS.A.bagPerCat;
+  const BAG_REFILL_AFTER = BOARDS.A.bagRefillAfter;
 
-  function newBag() {
+  function newBag(face = 'A') {
+    const nCats = (FACES[face] || FACES.A).length;
     const bag = [];
-    for (let c = 0; c < COLORS.length; c++) for (let k = 0; k < BAG_PER_CAT; k++) bag.push(c);
+    for (let c = 0; c < nCats; c++) for (let k = 0; k < boardOf(face).bagPerCat; k++) bag.push(c);
     return bag;
   }
 
@@ -111,9 +162,9 @@ const Bingo = (() => {
   // Renvoie { cat, bag, drawn } (cat = -1 si aucune catégorie ne peut être posée).
   function spinFromBag(face, song, bag, drawn, random = Math.random) {
     const cats = categories(face);
-    let b = Array.isArray(bag) ? bag.filter(c => c >= 0 && c < COLORS.length) : [];
+    let b = Array.isArray(bag) ? bag.filter(c => c >= 0 && c < cats.length) : [];
     let d = drawn || 0;
-    if (!b.length || d >= BAG_REFILL_AFTER) { b = newBag(); d = 0; }
+    if (!b.length || d >= boardOf(face).bagRefillAfter) { b = newBag(face); d = 0; }
     const okPos = b.map((c, i) => (canAsk(cats[c], song) ? i : -1)).filter(i => i >= 0);
     if (!okPos.length) {
       // Aucune bille utilisable (ne devrait pas arriver) : hasard pur, sac inchangé
@@ -132,6 +183,7 @@ const Bingo = (() => {
       case 'type':   return song.type === 'groupe' ? 'Groupe' : song.type === 'solo' ? 'Solo' : '?';
       case 'before': return song.year < pivot ? 'Oui' : 'Non';
       case 'decade': return decadeLabel(decadeOf(song.year));
+      case 'period': return periodOf(song.year) || '?';
       case 'title':  return song.title || '';
       case 'artist': return song.artist || '';
       default:       return String(song.year || '');
@@ -174,24 +226,26 @@ const Bingo = (() => {
 
   // ── Grilles ──
 
-  // Grille d'un joueur : 25 numéros de catégorie (0 à 4), 5 de chaque, mélangés.
+  // Grille d'un joueur : un numéro de catégorie par case, autant de chaque, mélangés
+  // (faces A et B : 25 cases, 5 de chaque catégorie 0 à 4 ; face C : 16 cases, 4 de chaque catégorie 0 à 3).
   // Jamais 3 cases de la même couleur collées à l'horizontale ou à la verticale (les diagonales sont
   // permises) : les couleurs restent bien réparties, et aucune ligne ne dépend d'une seule catégorie.
-  const SIDE = SIZE;
-  function hasRun3(g) {
-    for (let r = 0; r < SIDE; r++) {
-      for (let c = 0; c < SIDE; c++) {
-        const v = g[r * SIDE + c];
-        if (c + 2 < SIDE && g[r * SIDE + c + 1] === v && g[r * SIDE + c + 2] === v) return true;       // horizontal
-        if (r + 2 < SIDE && g[(r + 1) * SIDE + c] === v && g[(r + 2) * SIDE + c] === v) return true;   // vertical
+  function hasRun3(g, size = gridSize(g)) {
+    for (let r = 0; r < size; r++) {
+      for (let c = 0; c < size; c++) {
+        const v = g[r * size + c];
+        if (c + 2 < size && g[r * size + c + 1] === v && g[r * size + c + 2] === v) return true;       // horizontal
+        if (r + 2 < size && g[(r + 1) * size + c] === v && g[(r + 2) * size + c] === v) return true;   // vertical
       }
     }
     return false;
   }
 
-  function makeGrid(random = Math.random) {
+  function makeGrid(face = 'A', random = Math.random) {
+    const size = sizeOf(face), cells = size * size;
+    const nCats = (FACES[face] || FACES.A).length;
     const base = [];
-    for (let c = 0; c < COLORS.length; c++) for (let k = 0; k < CELLS / COLORS.length; k++) base.push(c);
+    for (let c = 0; c < nCats; c++) for (let k = 0; k < cells / nCats; k++) base.push(c);
     for (let attempt = 0; attempt < 2000; attempt++) {
       const g = [...base];
       for (let i = g.length - 1; i > 0; i--) {
@@ -200,13 +254,16 @@ const Bingo = (() => {
       }
       if (!hasRun3(g)) return g;
     }
-    // Secours (pratiquement jamais) : carré latin, couleurs mélangées : aucune couleur répétée par ligne ou colonne
-    const perm = [0, 1, 2, 3, 4];
+    // Secours (pratiquement jamais) : carré latin, couleurs mélangées : aucune couleur répétée par ligne,
+    // colonne ou diagonale (5 × 5 : décalage de 2 par rangée ; 4 × 4 : motif fixe)
+    const perm = [...Array(nCats).keys()];
     for (let i = perm.length - 1; i > 0; i--) {
       const j = Math.floor(random() * (i + 1));
       [perm[i], perm[j]] = [perm[j], perm[i]];
     }
-    return Array.from({ length: CELLS }, (_, i) => perm[(Math.floor(i / SIDE) * 2 + i % SIDE) % SIDE]);
+    const LATIN4 = [0, 1, 2, 3, 2, 3, 0, 1, 3, 2, 1, 0, 1, 0, 3, 2];
+    return Array.from({ length: cells }, (_, i) =>
+      perm[size === 4 ? LATIN4[i] : (Math.floor(i / size) * 2 + i % size) % size]);
   }
 
   // marks : { indexCase: true } (forme gardée dans Firebase) ou tableau de booléens
@@ -214,33 +271,38 @@ const Bingo = (() => {
 
   // Le joueur peut-il cocher cette case ? Joker gagné : n'importe quelle case libre.
   function canMark(grid, marks, cell, catIndex, joker) {
-    if (cell < 0 || cell >= CELLS || isMarked(marks, cell)) return false;
+    const cells = Array.isArray(grid) ? grid.length : CELLS;
+    if (cell < 0 || cell >= cells || isMarked(marks, cell)) return false;
     return !!joker || grid?.[cell] === catIndex;
   }
 
-  // Lignes complètes (tableaux d'indices)
-  function completedLines(marks) {
-    return LINES.filter(line => line.every(i => isMarked(marks, i)));
+  // Lignes complètes (tableaux d'indices). size : côté de la grille (5 par défaut, 4 pour la face C)
+  function completedLines(marks, size = SIZE) {
+    return linesOf(size).filter(line => line.every(i => isMarked(marks, i)));
   }
 
-  function hasBingo(marks) { return completedLines(marks).length > 0; }
+  function hasBingo(marks, size = SIZE) { return completedLines(marks, size).length > 0; }
 
-  // Joueurs qui ont une ligne complète. players : { id: { marks, ... } }
+  // Joueurs qui ont une ligne complète. players : { id: { grid, marks, ... } } (taille lue dans la grille)
   // Égalité (plusieurs gagnants à la même chanson) : la partie continue entre eux seuls.
   function winners(players, amongIds = null) {
     return Object.entries(players || {})
-      .filter(([id, p]) => (!amongIds || amongIds.includes(id)) && hasBingo(p.marks))
+      .filter(([id, p]) => (!amongIds || amongIds.includes(id)) && hasBingo(p.marks, gridSize(p.grid)))
       .map(([id]) => id);
   }
 
   // Nombre de cases cochées
-  function markCount(marks) {
+  function markCount(marks, size = SIZE) {
     let n = 0;
-    for (let i = 0; i < CELLS; i++) if (isMarked(marks, i)) n++;
+    for (let i = 0; i < size * size; i++) if (isMarked(marks, i)) n++;
     return n;
   }
 
-  function lineCount(marks) { return completedLines(marks).length; }
+  function lineCount(marks, size = SIZE) { return completedLines(marks, size).length; }
+
+  // Lignes et cases cochées d'un joueur, à la taille de sa grille
+  function playerLines(p) { return lineCount(p?.marks, gridSize(p?.grid)); }
+  function playerMarks(p) { return markCount(p?.marks, gridSize(p?.grid)); }
 
   // ── Fin de partie ──
   // finalists : null (tout le monde joue) ou { idJoueur: lignes qu'il avait au moment de l'égalité }.
@@ -253,13 +315,13 @@ const Bingo = (() => {
   // Joueurs actifs qui ont une ligne de plus qu'au départ (0 ligne, ou celles de l'égalité)
   function pendingWinners(players, finalists) {
     return activeIds(players, finalists)
-      .filter(id => lineCount(players[id].marks) > (finalists?.[id] || 0));
+      .filter(id => playerLines(players[id]) > (finalists?.[id] || 0));
   }
 
   // Fin du paquet : les meilleurs parmi les actifs (lignes, puis cases cochées). Égalité = co-gagnants.
   function deckLeaders(players, finalists) {
     const ids = activeIds(players, finalists);
-    const score = id => lineCount(players[id].marks) * 100 + markCount(players[id].marks);
+    const score = id => playerLines(players[id]) * 100 + playerMarks(players[id]);
     const best = Math.max(0, ...ids.map(score));
     return ids.filter(id => score(id) === best);
   }
@@ -268,7 +330,7 @@ const Bingo = (() => {
   function ranking(players, winnerIds = []) {
     const w = new Set(winnerIds);
     return Object.values(players || {}).sort((a, b) =>
-      (w.has(b.id) - w.has(a.id)) || (lineCount(b.marks) - lineCount(a.marks)) || (markCount(b.marks) - markCount(a.marks)));
+      (w.has(b.id) - w.has(a.id)) || (playerLines(b) - playerLines(a)) || (playerMarks(b) - playerMarks(a)));
   }
 
   // ── Joker ──
@@ -322,7 +384,7 @@ const Bingo = (() => {
       hostUid,
       hostDevice: hostDevice || '',
       members: { [hostUid]: true },
-      face: face === 'B' ? 'B' : 'A',
+      face: FACE_IDS.includes(face) ? face : 'A',
       answerSec: answerSec || 25,
       jokerEvery: jokerEvery || 10,
       jokerMode: JOKER_MODES.includes(jokerMode) ? jokerMode : 'solo',
@@ -339,11 +401,13 @@ const Bingo = (() => {
 
   return {
     createState,
-    SIZE, CELLS, COLORS, LINES, FACE_NAMES,
+    SIZE, CELLS, COLORS, LINES, FACE_NAMES, FACE_IDS, BOARDS, boardOf, sizeOf, gridSize, linesOf,
+    PERIODS, periodOf, periodRange,
     categories, medianYear, canAsk, spin, answerText,
     BAG_PER_CAT, BAG_REFILL_AFTER, newBag, spinFromBag, checkAnswer, isExactBonus,
     decadeOf, decadeLabel, decadesOf,
     makeGrid, hasRun3, isMarked, canMark, completedLines, hasBingo, winners, markCount, lineCount,
+    playerLines, playerMarks,
     activeIds, pendingWinners, deckLeaders, ranking,
     JOKER_MODES, JOKER_MODE_NAMES, JOKER_MODE_HINTS, jokerModeOf,
     maxJokerGap, nextIsJoker, jokerWinner, finishOrder,
