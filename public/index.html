@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
   <!-- VERSION : augmenter ?v= à chaque déploiement pour forcer le rechargement des fichiers -->
-  <link rel="stylesheet" href="css/style.css?v=2026120604" />
+  <link rel="stylesheet" href="css/style.css?v=2026120901" />
 </head>
 <body>
   <div id="app">
@@ -127,23 +127,28 @@
         <!-- Réglages du bingo : visibles seulement quand « Bingo musical » est choisi (App.onGameKindChange) -->
         <div class="form-section cs-bingo" style="display:none;">
           <label class="field-label">Catégories</label>
-          <div class="mode-toggle">
+          <div class="mode-toggle face-toggle">
             <label class="mode-opt">
               <input type="radio" name="bingo-face" value="A" checked onchange="App.onBingoFaceChange()" />
               <span>Face A · débutants</span>
             </label>
             <label class="mode-opt">
               <input type="radio" name="bingo-face" value="B" onchange="App.onBingoFaceChange()" />
-              <span>Face B · experts</span>
+              <span>Face B · intermédiaires</span>
             </label>
             <label class="mode-opt">
               <input type="radio" name="bingo-face" value="C" onchange="App.onBingoFaceChange()" />
-              <span>Face C · classique</span>
+              <span>Face C · experts</span>
+            </label>
+            <label class="mode-opt">
+              <input type="radio" name="bingo-face" value="D" onchange="App.onBingoFaceChange()" />
+              <span>Face D · classique</span>
             </label>
           </div>
           <p class="field-hint bingo-face-hint">A : solo ou groupe, avant/après, ± 4 ans, décennie, ± 2 ans.<br>
-            B : titre, année exacte, artiste, décennie, ± 3 ans.<br>
-            C (grille 4 × 4) : compositeur, titre de l'œuvre, période, ± 20 ans.</p>
+            B : titre, titre ou artiste, artiste, décennie, ± 3 ans.<br>
+            C : titre, année exacte, artiste, décennie, ± 3 ans.<br>
+            D (grille 4 × 4) : compositeur, titre de l'œuvre, période, ± 20 ans.</p>
           <p class="field-hint bingo-face-warn" id="bingo-face-warn" style="display:none;"></p>
           <div class="inline-field">
             <label class="field-label" for="opt-bingo-sec">Chrono</label>
@@ -267,6 +272,8 @@
       <div class="lobby-code-block">
         <div class="lc-label">Code de la partie</div>
         <div class="lc-code" id="lobby-code">——</div>
+        <div class="lc-label">Lien pour les joueurs</div>
+        <div class="lc-link" id="lobby-link"></div>
         <button class="lc-share" onclick="App.shareCode()">Partager le lien ↗</button>
       </div>
       <div class="lobby-players" id="lobby-players"></div>
@@ -460,7 +467,7 @@
   <script src="js/firebase-config.js?v=2026120403"></script>
   <script src="js/youtube.js?v=2026120403"></script>
   <script src="js/game.js?v=2026120403"></script>
-  <script src="js/bingo.js?v=2026120604"></script>
-  <script src="js/app.js?v=2026120604"></script>
+  <script src="js/bingo.js?v=2026120901"></script>
+  <script src="js/app.js?v=2026120901"></script>
 </body>
 </html>

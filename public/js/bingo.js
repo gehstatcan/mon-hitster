@@ -13,10 +13,10 @@
 
 const Bingo = (() => {
 
-  const SIZE = 5;                 // grille par défaut : 5 × 5 (faces A et B)
+  const SIZE = 5;                 // grille par défaut : 5 × 5 (faces A, B et C)
   const CELLS = SIZE * SIZE;
 
-  // Une couleur par catégorie (même position dans toutes les faces ; la face C n'utilise que les 4 premières)
+  // Une couleur par catégorie (même position dans toutes les faces ; la face D n'utilise que les 4 premières)
   const COLORS = ['#8b5cff', '#ff3d9a', '#2ec4b6', '#ffb020', '#3fa7ff'];
 
   // Périodes de la musique classique, d'après l'année de composition (frontières conventionnelles)
@@ -50,7 +50,16 @@ const Bingo = (() => {
       { id: 'decade', label: 'Décennie',        short: 'Décennie', answer: 'decade' },
       { id: 'near2',  label: 'À 2 ans près',    short: '± 2 ans',  answer: 'year', tolerance: 2, exactBonus: true },
     ],
+    // Intermédiaires : la face experts, avec « Titre ou artiste » à la place de « Année exacte »
+    // (les catégories communes gardent leur place, donc leur couleur)
     B: [
+      { id: 'title',  label: 'Titre de la chanson', short: 'Titre',    answer: 'text' },
+      { id: 'either', label: 'Titre ou artiste',    short: 'Titre/Artiste', answer: 'text' },
+      { id: 'artist', label: "Nom de l'artiste ou du groupe", short: 'Artiste',  answer: 'text' },
+      { id: 'decade', label: 'Décennie',            short: 'Décennie', answer: 'decade' },
+      { id: 'near3',  label: 'À 3 ans près',        short: '± 3 ans',  answer: 'year', tolerance: 3 },
+    ],
+    C: [
       { id: 'title',  label: 'Titre de la chanson', short: 'Titre',    answer: 'text' },
       { id: 'exact',  label: 'Année exacte',        short: 'Année',    answer: 'year', tolerance: 0 },
       { id: 'artist', label: "Nom de l'artiste ou du groupe", short: 'Artiste',  answer: 'text' },
@@ -58,7 +67,7 @@ const Bingo = (() => {
       { id: 'near3',  label: 'À 3 ans près',        short: '± 3 ans',  answer: 'year', tolerance: 3 },
     ],
     // Musique classique : l'« artiste » de la banque est le compositeur, l'année est celle de la composition
-    C: [
+    D: [
       { id: 'artist', label: 'Compositeur',        short: 'Compositeur', answer: 'text' },
       { id: 'title',  label: "Titre de l'œuvre",   short: 'Œuvre',    answer: 'text' },
       { id: 'period', label: 'Période',            short: 'Période',  answer: 'choice', choices: PERIODS.map(p => p.name) },
@@ -66,7 +75,8 @@ const Bingo = (() => {
     ],
   };
 
-  const FACE_NAMES = { A: 'Face A : débutants', B: 'Face B : experts', C: 'Face C : classique' };
+  const FACE_NAMES = { A: 'Face A : débutants', B: 'Face B : intermédiaires', C: 'Face C : experts', D: 'Face D : classique' };
+  const CLASSICAL_FACE = 'D';     // face de la musique classique (listes 🎻)
   const FACE_IDS = Object.keys(FACES);
 
   // Taille de grille et sac de la roulette, par face. Grille de size × size cases,
@@ -75,7 +85,8 @@ const Bingo = (() => {
   const BOARDS = {
     A: { size: 5, bagPerCat: 5, bagRefillAfter: 10 },
     B: { size: 5, bagPerCat: 5, bagRefillAfter: 10 },
-    C: { size: 4, bagPerCat: 4, bagRefillAfter: 8 },
+    C: { size: 5, bagPerCat: 5, bagRefillAfter: 10 },
+    D: { size: 4, bagPerCat: 4, bagRefillAfter: 8 },
   };
   function boardOf(face) { return BOARDS[face] || BOARDS.A; }
   function sizeOf(face) { return boardOf(face).size; }
@@ -127,6 +138,7 @@ const Bingo = (() => {
     if (cat.id === 'type') return song.type === 'solo' || song.type === 'groupe';
     if (cat.id === 'title') return !!song.title;
     if (cat.id === 'artist') return !!song.artist;
+    if (cat.id === 'either') return !!(song.title || song.artist);
     return song.year > 0;
   }
 
@@ -141,8 +153,8 @@ const Bingo = (() => {
   // ── Roulette : le sac de billes ──
   // Le hasard pur fait des séries (la même couleur 3 fois de suite) et peut oublier une couleur longtemps.
   // On tire donc des billes dans un sac : bagPerCat billes de chaque catégorie, sans remise
-  // (faces A et B : 5 × 5 = 25 billes ; face C : 4 × 4 = 16 billes). Après bagRefillAfter tirages
-  // (10, ou 8 pour la face C), on remet toutes les billes : un peu de place au hasard, sans longues séries.
+  // (faces A, B et C : 5 × 5 = 25 billes ; face D : 4 × 4 = 16 billes). Après bagRefillAfter tirages
+  // (10, ou 8 pour la face D), on remet toutes les billes : un peu de place au hasard, sans longues séries.
   // Pour changer le comportement, il suffit de modifier ces nombres dans BOARDS (plus haut) :
   //   bagPerCat = 1 et bagRefillAfter = nombre de catégories → chaque catégorie exactement une fois par tour ;
   //   bagRefillAfter = 1 → hasard pur.
@@ -186,6 +198,7 @@ const Bingo = (() => {
       case 'period': return periodOf(song.year) || '?';
       case 'title':  return song.title || '';
       case 'artist': return song.artist || '';
+      case 'either': return [song.title, song.artist].filter(Boolean).join(' — ');
       default:       return String(song.year || '');
     }
   }
@@ -227,7 +240,7 @@ const Bingo = (() => {
   // ── Grilles ──
 
   // Grille d'un joueur : un numéro de catégorie par case, autant de chaque, mélangés
-  // (faces A et B : 25 cases, 5 de chaque catégorie 0 à 4 ; face C : 16 cases, 4 de chaque catégorie 0 à 3).
+  // (faces A, B et C : 25 cases, 5 de chaque catégorie 0 à 4 ; face D : 16 cases, 4 de chaque catégorie 0 à 3).
   // Jamais 3 cases de la même couleur collées à l'horizontale ou à la verticale (les diagonales sont
   // permises) : les couleurs restent bien réparties, et aucune ligne ne dépend d'une seule catégorie.
   function hasRun3(g, size = gridSize(g)) {
@@ -276,7 +289,7 @@ const Bingo = (() => {
     return !!joker || grid?.[cell] === catIndex;
   }
 
-  // Lignes complètes (tableaux d'indices). size : côté de la grille (5 par défaut, 4 pour la face C)
+  // Lignes complètes (tableaux d'indices). size : côté de la grille (5 par défaut, 4 pour la face D)
   function completedLines(marks, size = SIZE) {
     return linesOf(size).filter(line => line.every(i => isMarked(marks, i)));
   }
@@ -401,7 +414,7 @@ const Bingo = (() => {
 
   return {
     createState,
-    SIZE, CELLS, COLORS, LINES, FACE_NAMES, FACE_IDS, BOARDS, boardOf, sizeOf, gridSize, linesOf,
+    SIZE, CELLS, COLORS, LINES, FACE_NAMES, FACE_IDS, CLASSICAL_FACE, BOARDS, boardOf, sizeOf, gridSize, linesOf,
     PERIODS, periodOf, periodRange,
     categories, medianYear, canAsk, spin, answerText,
     BAG_PER_CAT, BAG_REFILL_AFTER, newBag, spinFromBag, checkAnswer, isExactBonus,

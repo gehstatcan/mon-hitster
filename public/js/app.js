@@ -142,6 +142,9 @@ const App = (() => {
     if (kindRadio) kindRadio.checked = true;
     try {
       const bp = JSON.parse(localStorage.getItem(BINGO_PREFS_KEY) || '{}');
+      // Choix enregistré avant la face B intermédiaires : l'ancienne B (experts) est devenue C,
+      // l'ancienne C (classique) est devenue D
+      if (bp.faceVer !== 2) bp.face = { B: 'C', C: 'D' }[bp.face] || bp.face;
       const faceRadio = document.querySelector(`input[name="bingo-face"][value="${bp.face}"]`);
       if (faceRadio) faceRadio.checked = true;
       if (bp.answerSec) $('opt-bingo-sec').value = bp.answerSec;
@@ -349,13 +352,13 @@ const App = (() => {
     return Bingo.FACE_IDS.includes(v) ? v : 'A';
   }
 
-  // Changement de face : en face C, les listes 🎻 passent en tête (les cases cochées restent)
+  // Changement de face : en face classique (D), les listes 🎻 passent en tête (les cases cochées restent)
   function onBingoFaceChange() {
     if ($('create-playlists')?.querySelector('.create-pl-box')) _renderCreatePlaylists();
     else _updateBingoFaceWarning();
   }
 
-  // Avertissement (sans blocage) : face C sans liste 🎻, ou face A / B avec une liste 🎻
+  // Avertissement (sans blocage) : face classique sans liste 🎻, ou autre face avec une liste 🎻
   function _updateBingoFaceWarning(selection = _getCreateSelection().selection) {
     const el = $('bingo-face-warn');
     if (!el) return;
@@ -363,12 +366,12 @@ const App = (() => {
     if (_gameKind() === 'bingo' && selection.length) {
       const isClassical = s => !!_createData.playlists?.[s.id]?.classical;
       const face = _bingoFaceChoice();
-      if (face === 'C' && !selection.every(isClassical)) {
+      if (face === Bingo.CLASSICAL_FACE && !selection.every(isClassical)) {
         msg = selection.some(isClassical)
-          ? '⚠ La face C est faite pour la musique classique : certaines listes cochées ne sont pas 🎻.'
-          : '⚠ La face C est faite pour la musique classique : coche une liste 🎻.';
-      } else if (face !== 'C' && selection.some(isClassical)) {
-        msg = 'ℹ Une liste cochée est de la musique classique 🎻 : la face C est plus adaptée.';
+          ? '⚠ La face D est faite pour la musique classique : certaines listes cochées ne sont pas 🎻.'
+          : '⚠ La face D est faite pour la musique classique : coche une liste 🎻.';
+      } else if (face !== Bingo.CLASSICAL_FACE && selection.some(isClassical)) {
+        msg = 'ℹ Une liste cochée est de la musique classique 🎻 : la face D est plus adaptée.';
       }
     }
     el.textContent = msg;
@@ -389,7 +392,7 @@ const App = (() => {
     const jokerEvery = clamp($('opt-bingo-joker').value, 3, 50, 10);
     const jokerMode = Bingo.JOKER_MODES.includes($('opt-bingo-joker-mode').value) ? $('opt-bingo-joker-mode').value : 'solo';
     const musicStop = $('opt-bingo-music').value === 'stop';   // musique coupée à la révélation
-    localStorage.setItem(BINGO_PREFS_KEY, JSON.stringify({ face, answerSec, jokerEvery, jokerMode, musicStop }));
+    localStorage.setItem(BINGO_PREFS_KEY, JSON.stringify({ face, faceVer: 2, answerSec, jokerEvery, jokerMode, musicStop }));
 
     if (!(await initFirebase()) || !getUid()) {
       toast('Connexion au serveur impossible, réessaie plus tard', 'error');
@@ -405,7 +408,7 @@ const App = (() => {
     state.localMode = false;
 
     go('lobby');
-    $('lobby-code').textContent = code;
+    _showLobbyCode(code);
     $('loading-songs').style.display = 'none';
     $('start-btn').style.display = 'none';
     $('lobby-waiting').style.display = 'none';
@@ -439,7 +442,7 @@ const App = (() => {
     $('lobby-players').innerHTML = `
       <div class="bingo-lobby-info">🎱 Bingo musical · ${esc(Bingo.FACE_NAMES[gs.face] || '')}</div>
       ${_bingoDeckSizeHtml(gs)}
-      ${gs.face === 'C' ? _bingoPeriodsHtml() : ''}` +
+      ${gs.face === Bingo.CLASSICAL_FACE ? _bingoPeriodsHtml() : ''}` +
       (players.length
         ? players.map(p => `
           <div class="player-row">
@@ -464,7 +467,7 @@ const App = (() => {
       : `<p class="bingo-deck-size">🃏 ${n} chansons dans le paquet</p>`;
   }
 
-  // Face C : les périodes et leurs années (salle d'attente)
+  // Face classique (D) : les périodes et leurs années (salle d'attente)
   function _bingoPeriodsHtml() {
     return `<div class="bingo-periods">
         <div class="bingo-periods-title">🎻 Les périodes (année de composition)</div>
@@ -648,7 +651,7 @@ const App = (() => {
         <span class="bl-dot" style="background:${c.color}"></span>${esc(c.label)}</div>`).join('');
   }
 
-  // Nombre de colonnes d'une grille (4 pour la face C, 5 sinon), pour le CSS
+  // Nombre de colonnes d'une grille (4 pour la face D, 5 sinon), pour le CSS
   function _gridSizeStyle(grid) { return `--size:${Bingo.gridSize(grid)}`; }
 
   // Bandeau de la catégorie en cours
@@ -1378,9 +1381,10 @@ const App = (() => {
     const draft = state.bingoDraft || '';
     let field = '';
     if (cat.answer === 'text') {
-      const classical = gs.face === 'C';
+      const classical = gs.face === Bingo.CLASSICAL_FACE;
       const placeholder = cat.id === 'title'
         ? (classical ? "Titre de l'œuvre…" : 'Titre de la chanson…')
+        : cat.id === 'either' ? 'Titre de la chanson ou artiste…'
         : (classical ? 'Nom du compositeur…' : "Nom de l'artiste ou du groupe…");
       field = `<textarea id="bp-input" class="bp-text" rows="2" maxlength="80" placeholder="${placeholder}"
         oninput="App.bingoSetDraft(this.value)">${esc(draft)}</textarea>`;
@@ -1632,8 +1636,8 @@ const App = (() => {
   }
 
   function _renderCreatePlaylists() {
-    // Bingo face C : les listes 🎻 (musique classique) d'abord
-    const classicalFirst = _gameKind() === 'bingo' && _bingoFaceChoice() === 'C';
+    // Bingo face classique (D) : les listes 🎻 (musique classique) d'abord
+    const classicalFirst = _gameKind() === 'bingo' && _bingoFaceChoice() === Bingo.CLASSICAL_FACE;
     const pl = _createData.playlists;
     const ids = Object.keys(pl).sort((a, b) =>
       (classicalFirst ? (!!pl[b].classical - !!pl[a].classical) : 0) || (pl[a].name || '').localeCompare(pl[b].name || ''));
@@ -1766,7 +1770,7 @@ const App = (() => {
     state.winScore = settings.winScore;
 
     go('lobby');
-    $('lobby-code').textContent = code;
+    _showLobbyCode(code);
     $('loading-songs').style.display = 'none';
     $('start-btn').style.display = 'none';
     $('lobby-waiting').style.display = 'none';
@@ -1862,7 +1866,7 @@ const App = (() => {
       state.gameCode = code;
       state.gameRef = gameRef;
       go('lobby');
-      $('lobby-code').textContent = code;
+      _showLobbyCode(code);
       $('lobby-waiting').style.display = 'block';
       $('start-btn').style.display = 'none';
       $('loading-songs').style.display = 'none';
@@ -1970,8 +1974,18 @@ const App = (() => {
     }
   }
 
+  // Lien pour rejoindre la partie (aussi affiché en entier dans la salle d'attente)
+  function _joinUrl(code) {
+    return window.location.origin + window.location.pathname + '?game=' + code;
+  }
+
+  function _showLobbyCode(code) {
+    $('lobby-code').textContent = code;
+    $('lobby-link').textContent = _joinUrl(code).replace(/^https?:\/\//, '');
+  }
+
   function shareCode() {
-    const url = window.location.origin + window.location.pathname + '?game=' + state.gameCode;
+    const url = _joinUrl(state.gameCode);
     if (navigator.share) {
       navigator.share({ title: 'Hitster — Rejoins ma partie !', url });
     } else {
@@ -3084,10 +3098,11 @@ const App = (() => {
   }
 
   function _playlistStats(plId) {
-    const st = { total: 0, playable: 0, noYear: 0, excluded: 0, unplayable: 0, toCheck: 0 };
+    const st = { total: 0, playable: 0, noYear: 0, excluded: 0, unplayable: 0, toCheck: 0, noType: 0 };
     for (const e of Object.values(_libSongs)) {
       if (!e.playlists?.[plId]) continue;
       st.total++;
+      if (!e.excluded && _missingArtistType(e)) st.noType++;
       if (e.excluded) st.excluded++;
       else if (e.unplayable) st.unplayable++;
       else if (e.year) { st.playable++; if (Game.yearWarning(e)) st.toCheck++; }
@@ -3110,6 +3125,7 @@ const App = (() => {
     const chips = [
       st.toCheck && chip('warn', '⚠ ' + plural(st.toCheck, 'année à vérifier', 'années à vérifier')),
       st.unplayable && chip('warn', '⚠ ' + plural(st.unplayable, 'non jouable', 'non jouables')),
+      st.noType && chip('warn', '⚠ ' + plural(st.noType, 'sans solo/groupe', 'sans solo/groupe')),
       st.noYear && chip('info', plural(st.noYear, 'sans année', 'sans année')),
       st.excluded && chip('info', plural(st.excluded, 'exclue', 'exclues')),
       toProcess && `<span class="lib-chip info">${plural(toProcess, 'à traiter', 'à traiter')}</span>`,
@@ -3155,7 +3171,7 @@ const App = (() => {
           <div id="lib-stats-${id}">${_libStatsHtml(id)}</div>
           <label class="lib-classical">
             <input type="checkbox" ${p.classical ? 'checked' : ''} onchange="App.setPlaylistClassical('${id}', this.checked)" />
-            🎻 Musique classique <span class="lib-classical-hint">(face C du bingo)</span>
+            🎻 Musique classique <span class="lib-classical-hint">(face D du bingo)</span>
           </label>
           <div class="lib-actions">
             <button class="btn-primary lib-main-btn" onclick="App.openPlaylistSongs('${id}')">Chansons</button>
@@ -3165,7 +3181,7 @@ const App = (() => {
     }).join('');
   }
 
-  // Case « 🎻 Musique classique » d'une liste (sert à la face C du bingo)
+  // Case « 🎻 Musique classique » d'une liste (sert à la face D du bingo)
   async function setPlaylistClassical(plId, on) {
     if (!_admin.isAdmin || !_libPlaylists[plId]) return;
     try {
@@ -3698,9 +3714,16 @@ const App = (() => {
       </div>`;
   }
 
+  // Problème = année à régler, ou artiste ni solo ni groupe (sauf chanson exclue)
   function _isIssue(row) {
     const st = _rowStatus(row);
-    return st !== 'ok' && st !== 'manual';
+    if (st !== 'ok' && st !== 'manual') return true;
+    return _missingArtistType(row.entry);
+  }
+
+  function _missingArtistType(entry) {
+    const a = Game.artistInfo(entry, _libArtists);
+    return !!a.name && !a.type;
   }
 
   // Met à jour une seule ligne (évite d'effacer une saisie en cours ailleurs)
@@ -3879,7 +3902,7 @@ const App = (() => {
     const rows = onlyIssues ? _checkRows.filter(_isIssue) : _checkRows;
     if (!rows.length) { toast('Aucun problème à copier', 'error'); return; }
     const header = ['#', 'Titre YouTube', 'Chaîne', 'Titre retenu', 'Artiste retenu', 'Mise en ligne',
-      'MB cherché', 'MB trouvé', 'Sortie retenue', 'Année MB', 'Année banque', 'Statut', 'Lien'];
+      'MB cherché', 'MB trouvé', 'Sortie retenue', 'Année MB', 'Année banque', 'Statut', 'Solo/groupe', 'Lien'];
     const clean = v => String(v ?? '').replace(/[\t\n]/g, ' ');
     const lines = rows.map(r => {
       const e = r.entry;
@@ -3888,6 +3911,7 @@ const App = (() => {
         r.n, e.title, e.artist, shown.title, shown.artist, e.uploadYear, e.query, e.mbMatch,
         e.mbKind ? `${e.mbKind}${e.mbRelease ? ' « ' + e.mbRelease + ' »' : ''}` : '',
         e.mbYear || '', e.year || '', CHECK_LABELS[_rowStatus(r)] || '',
+        { solo: 'Solo', groupe: 'Groupe' }[Game.artistInfo(e, _libArtists).type] || 'Inconnu',
         `https://www.youtube.com/watch?v=${r.id}`,
       ].map(clean).join('\t');
     });
