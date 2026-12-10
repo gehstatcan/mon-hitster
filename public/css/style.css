@@ -824,6 +824,21 @@ input::placeholder { color: var(--text-dim); }
   border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
   background: var(--surface); color: var(--text);
 }
+/* Total des % au-dessus de la colonne des % (vide si aucun % saisi) */
+.create-pl-real {
+  width: 52px; flex-shrink: 0; text-align: right;
+  font-family: var(--font-mono); font-size: 13px; color: var(--text-muted);
+}
+.create-pl-real.zero { color: #ffb020; }
+.create-pl-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.create-pct-total {
+  width: 70px; text-align: center; flex-shrink: 0; margin-right: 75px;   /* = marge droite d'une ligne + colonne du % réel (12 + 1 + 52 + 10) */
+  font-family: var(--font-mono); font-size: 15px; font-weight: 700;
+}
+.create-pct-total:empty, .create-pct-msg:empty { display: none; }
+.create-pct-total.ok, .create-pct-msg.ok { color: #2ec4b6; }
+.create-pct-total.warn, .create-pct-msg.warn { color: #ffb020; }
+.create-pct-msg { font-size: 13px; text-align: right; margin: -4px 13px 8px 0; }
 .year-range { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--text-muted); }
 .year-range input { width: 84px; }
 .create-count { margin-top: 8px; font-size: 13px; color: var(--accent); font-weight: 600; }

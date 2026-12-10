@@ -296,6 +296,20 @@ const Game = (() => {
       .map(x => x.id);
   }
 
+  // Part réelle de chaque liste cochée (fractions dont la somme fait 1), d'après les % saisis :
+  // les listes sans % se partagent à parts égales ce qui reste sous 100 % (rien si le total
+  // atteint déjà 100 %), puis tout est ajusté en proportion. null si aucun % n'est saisi.
+  //   selection : [{ id, pct: nombre ou null }]
+  function pctShares(selection) {
+    if (!selection.some(p => p.pct > 0)) return null;
+    const filled = selection.filter(p => p.pct > 0).reduce((s, p) => s + p.pct, 0);
+    const empty = selection.filter(p => !(p.pct > 0)).length;
+    const share = empty ? Math.max(0, 100 - filled) / empty : 0;
+    const pcts = selection.map(p => (p.pct > 0 ? p.pct : share));
+    const totalPct = pcts.reduce((s, x) => s + x, 0) || 1;
+    return pcts.map(x => x / totalPct);
+  }
+
   // Prépare le paquet d'une partie.
   //   songsById      : /songs (fiches de banque)
   //   selection      : [{ id: idListe, pct: nombre ou null }]
@@ -337,19 +351,12 @@ const Game = (() => {
 
     // 3. Répartition entre les listes
     let chosen;
-    const hasPct = pools.some(p => p.pct > 0);
-    if (!hasPct) {
+    const fractions = pctShares(pools);
+    if (!fractions) {
       // Aucun % : tirage parmi toutes les chansons cochées
       chosen = _weightedSample(union, weightOf, Math.min(max, union.length), random);
     } else {
-      // Les listes sans % se partagent à parts égales ce qui reste
-      const filled = pools.filter(p => p.pct > 0).reduce((s, p) => s + p.pct, 0);
-      const empty = pools.filter(p => !(p.pct > 0)).length;
-      const share = empty ? Math.max(0, 100 - filled) / empty : 0;
-      const pcts = pools.map(p => (p.pct > 0 ? p.pct : share));
-      const totalPct = pcts.reduce((s, x) => s + x, 0) || 1;
-      const fractions = pcts.map(x => x / totalPct);
-
+      // Part de chaque liste : voir pctShares
       // Nombre total qui respecte les proportions sans dépasser la taille de chaque liste
       let total = Math.min(max, union.length);
       pools.forEach((p, i) => { if (fractions[i] > 0) total = Math.min(total, Math.floor(p.ids.length / fractions[i])); });
@@ -513,6 +520,7 @@ const Game = (() => {
     applyResult,
     getScoresSorted,
     buildDeck,
+    pctShares,
     countAvailable,
     displayInfo,
     songKey,

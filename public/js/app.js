@@ -1664,6 +1664,7 @@ const App = (() => {
           </label>
           <input type="number" class="create-pl-pct" data-id="${id}" min="1" max="100" placeholder="%"
             value="${pcts[id] || ''}" oninput="App.updateCreateCount()" />
+          <span class="create-pl-real" data-id="${id}"></span>
         </div>`;
     }).join('');
     updateCreateCount();
@@ -1686,12 +1687,51 @@ const App = (() => {
     selection.forEach(s => { if (s.pct) pcts[s.id] = s.pct; });
     localStorage.setItem(CREATE_PREFS_KEY, JSON.stringify({ ids: selection.map(s => s.id), pcts }));
     _updateBingoFaceWarning(selection);
+    _updatePctTotal(selection);
     const el = $('create-count');
     if (!el) return;
     if (!selection.length) { el.textContent = 'Coche au moins une liste.'; return; }
     const n = Game.countAvailable(_createData.songs, selection.map(s => s.id), minYear, maxYear);
     el.textContent = `${n} chanson${n > 1 ? 's' : ''} disponible${n > 1 ? 's' : ''}` +
       (n > 80 ? ' (une partie en tire 80)' : '');
+  }
+
+  // Total des % des listes cochées, et ce que le tirage en fera (voir Game.buildDeck).
+  // Aucun % saisi : rien n'est affiché (tirage au hasard parmi toutes les listes).
+  function _updatePctTotal(selection) {
+    const totalEl = $('create-pct-total'), msgEl = $('create-pct-msg');
+    if (!totalEl || !msgEl) return;
+    const withPct = selection.filter(s => s.pct > 0);
+    const total = withPct.reduce((sum, s) => sum + s.pct, 0);
+    const empty = selection.length - withPct.length;
+    let cls = '', msg = '';
+    if (withPct.length) {
+      if (empty && total >= 100) {
+        cls = 'warn';
+        msg = `⚠ ${empty > 1 ? 'Les listes sans % ne seront pas utilisées' : 'La liste sans % ne sera pas utilisée'}`;
+      } else if (empty) {
+        cls = 'ok';
+        msg = `+ ${Math.round(100 - total)} % pour ${empty > 1 ? 'les listes' : 'la liste'} sans %`;
+      } else if (total === 100) {
+        cls = 'ok';
+      } else {
+        cls = 'warn';
+        msg = 'Pas 100 % : ajusté en proportion';
+      }
+    }
+    // % réel de chaque liste cochée, à droite de sa case (rien si aucun % saisi)
+    const shares = Game.pctShares(selection);
+    const realOf = {};
+    selection.forEach((s, i) => { if (shares) realOf[s.id] = Math.round(shares[i] * 100); });
+    document.querySelectorAll('.create-pl-real').forEach(el => {
+      const r = realOf[el.dataset.id];
+      el.textContent = r === undefined ? '' : `→ ${r} %`;
+      el.classList.toggle('zero', r === 0);
+    });
+    totalEl.textContent = withPct.length ? `${total} %` : '';
+    totalEl.className = 'create-pct-total ' + cls;
+    msgEl.textContent = msg;
+    msgEl.className = 'create-pct-msg ' + cls;
   }
 
   // Prépare le paquet ; remet l'historique à zéro si la règle des 75 % s'applique.
