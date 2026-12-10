@@ -310,6 +310,31 @@ const Game = (() => {
     return pcts.map(x => x / totalPct);
   }
 
+  // Part prévue de chaque liste cochée quand aucun % n'est saisi (fractions dont la somme fait 1).
+  // Le tirage se fait alors parmi toutes les chansons jouables des listes cochées (voir buildDeck) :
+  // une liste pèse son nombre de chansons ; une chanson présente dans plusieurs listes compte
+  // pour une part égale dans chacune. null si aucune chanson. (Estimation : l'historique favorise
+  // en plus les chansons peu jouées.)
+  function poolShares(songsById, selection, minYear, maxYear) {
+    const ids = selection.map(s => s.id);
+    const listsOf = {};   // clé de chanson → listes cochées qui la contiennent
+    for (const e of Object.values(songsById || {})) {
+      if (!_isPlayable(e, minYear, maxYear)) continue;
+      const lists = ids.filter(id => e.playlists?.[id]);
+      if (!lists.length) continue;
+      const set = (listsOf[songKey(e)] ||= new Set());
+      lists.forEach(id => set.add(id));
+    }
+    const keys = Object.keys(listsOf);
+    if (!keys.length) return null;
+    const weight = Object.fromEntries(ids.map(id => [id, 0]));
+    for (const key of keys) {
+      const lists = listsOf[key];
+      lists.forEach(id => { weight[id] += 1 / lists.size; });
+    }
+    return ids.map(id => weight[id] / keys.length);
+  }
+
   // Prépare le paquet d'une partie.
   //   songsById      : /songs (fiches de banque)
   //   selection      : [{ id: idListe, pct: nombre ou null }]
@@ -521,6 +546,7 @@ const Game = (() => {
     getScoresSorted,
     buildDeck,
     pctShares,
+    poolShares,
     countAvailable,
     displayInfo,
     songKey,

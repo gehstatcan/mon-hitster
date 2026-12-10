@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
   <!-- VERSION : augmenter ?v= à chaque déploiement pour forcer le rechargement des fichiers -->
-  <link rel="stylesheet" href="css/style.css?v=2026120903" />
+  <link rel="stylesheet" href="css/style.css?v=2026121002" />
 </head>
 <body>
   <div id="app">
@@ -126,7 +126,17 @@
               <input type="radio" name="game-kind" value="bingo" onchange="App.onGameKindChange()" />
               <span>Bingo musical</span>
             </label>
+            <label class="mode-opt">
+              <input type="radio" name="game-kind" value="draw" onchange="App.onGameKindChange()" />
+              <span>Tirage de cartes</span>
+            </label>
           </div>
+        </div>
+        <!-- Tirage de cartes : l'appli remplace seulement les cartes d'un jeu de bingo physique (App.onGameKindChange) -->
+        <div class="form-section cs-draw" style="display:none;">
+          <p class="field-hint">Pour jouer avec un jeu de bingo en carton : cet appareil tire les chansons,
+            les fait jouer et révèle les réponses. Pas de joueurs ni de code de partie : tout reste sur cet appareil.
+            Le chrono se règle sur l'écran de tirage.</p>
         </div>
         <!-- Réglages du bingo : visibles seulement quand « Bingo musical » est choisi (App.onGameKindChange) -->
         <div class="form-section cs-bingo" style="display:none;">
@@ -334,6 +344,26 @@
       </div>
     </div>
 
+    <!-- ═══ TIRAGE DE CARTES ═══ -->
+    <!-- Un seul appareil, sans Firebase : tire, joue, révèle ; chrono facultatif (App.drawNext…) -->
+    <div id="screen-draw" class="screen">
+      <div class="screen-header">
+        <button class="back-btn" onclick="App.drawQuit()">←</button>
+        <span>Tirage de cartes</span>
+        <button class="fs-btn fs-btn-game" onclick="App.toggleFullscreen()" title="Plein écran">⛶</button>
+      </div>
+      <div class="draw-wrap">
+        <div id="draw-count" class="draw-count"></div>
+        <div id="draw-card" class="draw-card"></div>
+        <div id="draw-clock" class="draw-clock"></div>
+        <div id="draw-actions" class="bh-actions"></div>
+        <div id="draw-settings" class="draw-settings"></div>
+        <div id="draw-history" class="draw-history"></div>
+        <!-- Lecteur YouTube : présent mais caché (on ne doit pas voir le titre) -->
+        <div id="draw-yt" class="bingo-yt"></div>
+      </div>
+    </div>
+
     <!-- ═══ JOIN ═══ -->
     <div id="screen-join" class="screen">
       <div class="screen-header">
@@ -470,8 +500,8 @@
   </script>
   <script src="js/firebase-config.js?v=2026120403"></script>
   <script src="js/youtube.js?v=2026120403"></script>
-  <script src="js/game.js?v=2026120903"></script>
+  <script src="js/game.js?v=2026121002"></script>
   <script src="js/bingo.js?v=2026120901"></script>
-  <script src="js/app.js?v=2026120903"></script>
+  <script src="js/app.js?v=2026121003"></script>
 </body>
 </html>

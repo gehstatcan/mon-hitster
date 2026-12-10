@@ -117,6 +117,10 @@ l'administrateur, marque la chanson « non jouable ». Une vidéo dont le son a 
 3. Entrer son nom.
 4. **Cocher une ou plusieurs listes**. Un % est facultatif : les listes sans % se partagent le reste,
    et si aucun % n'est donné, les chansons sont tirées au hasard parmi toutes les listes cochées.
+   À droite de chaque liste cochée : sa part réelle (« → 40 % »), ou, sans aucun %, sa part prévue
+   d'après son nombre de chansons (« ≈ 40 % », plus pâle ; `Game.poolShares`). Une chanson présente
+   dans deux listes compte pour moitié dans chacune. C'est une estimation : l'historique favorise en plus
+   les chansons peu jouées.
 5. Choisir la **plage d'années** (par défaut de 1500 à l'année courante : toutes les chansons,
    musique classique comprise, datée de sa composition).
 6. Régler les options : cartes pour gagner, afficher titre/artiste et vidéo, durée de l'extrait.
@@ -272,6 +276,27 @@ en haut de `public/js/bingo.js`. Exemples pour les faces A, B et C (5 catégorie
 Pour la face D (4 catégories), l'équivalent du réglage actuel est `bagPerCat: 4, bagRefillAfter: 8`.
 
 Le contenu du sac est gardé dans la partie (`games/<code>/bag` et `bagDrawn`) ; « Rejouer » repart d'un sac plein.
+
+---
+
+## Tirage de cartes (bingo en carton)
+
+Pour jouer avec un jeu de bingo physique (grilles, jetons et roulette en carton) : l'appli remplace
+seulement les cartes. À la création, choisir **Jeu → Tirage de cartes**, puis les listes, les % et les
+années comme d'habitude. Code dans `public/js/app.js` (section « Tirage de cartes »).
+
+- **Un seul appareil** (tablette ou laptop sur un haut-parleur) : pas de joueurs, pas de code de partie,
+  rien dans Firebase sauf l'historique des chansons jouées. Recharger la page ou quitter perd le paquet.
+- **🎴 Tirer une carte** : la musique démarre (lecteur caché), la réponse reste cachée.
+- **👁 Révéler** : année, titre, artiste, décennie, solo ou groupe, et la période (« 🎻 Romantique ») si la
+  chanson vient d'une liste 🎻 cochée. La musique continue jusqu'à la carte suivante ou « ⏹ Arrêter la musique ».
+- Vidéo refusée par YouTube : la carte sort du paquet et la suivante est tirée toute seule.
+- **Cartes tirées** : liste repliable des cartes déjà révélées, la plus récente en haut, pour vérifier un bingo.
+- **Fin du paquet** : ajouter 30 chansons (mêmes listes, sans doublons) ou terminer.
+- **Chrono**, réglé sur l'écran de tirage et retenu sur l'appareil : **Désactivé**, **Au tirage** (part avec
+  la musique) ou **Au bouton** (« ⏱ Lancer le chrono »), de 5 à 120 s (25 s par défaut). Un bip fort
+  à chacune des 3 dernières secondes (`DRAW_BEEP_FROM`), puis un long buzzer. À 0, la réponse n'est pas
+  révélée toute seule. Révéler ou tirer une autre carte arrête le chrono.
 
 ---
 

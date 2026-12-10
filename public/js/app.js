@@ -69,6 +69,7 @@ const App = (() => {
     document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
     $('screen-' + screen).classList.add('active');
     if (screen !== 'bingo' && state.bingoMusicOn) _stopBingoVideo();   // la musique du bingo continue après la révélation
+    if (screen !== 'draw' && state.draw) { _stopDrawVideo(); _stopDrawTimer(); }
   }
 
   let _toastContainer = null;
@@ -124,7 +125,7 @@ const App = (() => {
       radio.addEventListener('change', () => {
         const isLocal = radio.value === 'local' && radio.checked;
         $('host-name-label').textContent = isLocal ? 'Ton nom (1er joueur)' : 'Ton nom';
-        $('create-btn').textContent = isLocal ? 'Configurer les joueurs →' : 'Créer et inviter ↗';
+        if (_gameKind() === 'hitster') $('create-btn').textContent = isLocal ? 'Configurer les joueurs →' : 'Créer et inviter ↗';
       });
     });
 
@@ -331,19 +332,25 @@ const App = (() => {
   // Logique pure dans bingo.js. L'appareil qui crée la partie (tablette ou laptop) est
   // l'écran de gestion : il n'est pas un joueur. Chaque joueur rejoint avec son téléphone.
 
+  // 'hitster' (ligne du temps), 'bingo' (bingo musical) ou 'draw' (tirage de cartes pour un bingo physique)
   function _gameKind() {
-    return document.querySelector('input[name="game-kind"]:checked')?.value === 'bingo' ? 'bingo' : 'hitster';
+    const v = document.querySelector('input[name="game-kind"]:checked')?.value;
+    return v === 'bingo' || v === 'draw' ? v : 'hitster';
   }
 
   // Affiche les réglages du jeu choisi dans le formulaire de création
   function onGameKindChange() {
-    const bingo = _gameKind() === 'bingo';
+    const kind = _gameKind();
+    const timeline = kind === 'hitster';
     document.querySelectorAll('#screen-create .cs-name, #screen-create .cs-mode, #screen-create .cs-win, #screen-create .cs-options')
-      .forEach(el => { el.style.display = bingo ? 'none' : ''; });
-    document.querySelector('#screen-create .cs-bingo').style.display = bingo ? '' : 'none';
+      .forEach(el => { el.style.display = timeline ? '' : 'none'; });
+    document.querySelector('#screen-create .cs-bingo').style.display = kind === 'bingo' ? '' : 'none';
+    document.querySelector('#screen-create .cs-draw').style.display = kind === 'draw' ? '' : 'none';
     const isLocal = document.querySelector('input[name="game-mode"]:checked')?.value === 'local';
-    $('create-btn').textContent = bingo ? 'Créer le bingo ↗' : (isLocal ? 'Configurer les joueurs →' : 'Créer et inviter ↗');
-    localStorage.setItem(GAME_KIND_KEY, bingo ? 'bingo' : 'hitster');
+    $('create-btn').textContent = kind === 'bingo' ? 'Créer le bingo ↗'
+      : kind === 'draw' ? 'Commencer le tirage →'
+      : (isLocal ? 'Configurer les joueurs →' : 'Créer et inviter ↗');
+    localStorage.setItem(GAME_KIND_KEY, kind);
     onBingoFaceChange();
   }
 
@@ -1118,36 +1125,43 @@ const App = (() => {
   // Fin du paquet : ajouter des chansons des mêmes listes (mêmes %, même plage d'années),
   // sans reprendre celles déjà dans le paquet.
   const BINGO_ADD_SONGS = 30;
+
+  // Nouvelles cartes pour un paquet (bingo ou tirage de cartes) : mêmes listes, mêmes %, même plage
+  // d'années (sel = _getCreateSelection() à la création), sans ce qui est déjà dans le paquet
+  // (même vidéo ou même chanson). Chaque carte reçoit son type d'artiste (solo / groupe).
+  async function _fetchMoreSongs(deck, sel) {
+    const { ref, get } = window._fbImports;
+    const [songsSnap, hist, reset, artistsSnap] = await Promise.all([
+      get(ref(getDb(), 'songs')), get(ref(getDb(), 'history')),
+      get(ref(getDb(), 'historyResetAt')), get(ref(getDb(), 'artists')),
+    ]);
+    const bank = songsSnap.val() || {};
+    const artists = artistsSnap.val() || {};
+    const usedIds = new Set(deck.map(s => s?.id));
+    const usedKeys = new Set(deck.map(s => (bank[s?.id] ? Game.songKey(bank[s.id]) : '')));
+    usedKeys.delete('');
+    const songsById = {};
+    for (const [id, e] of Object.entries(bank)) {
+      if (!usedIds.has(id) && !usedKeys.has(Game.songKey(e))) songsById[id] = e;
+    }
+    const selection = Array.isArray(sel.selection) ? sel.selection : Object.values(sel.selection || {});
+    const fresh = Game.buildDeck({
+      songsById, selection, minYear: sel.minYear || Game.MIN_YEAR, maxYear: sel.maxYear || 2100,
+      history: hist.val() || {}, historyResetAt: reset.val() || 0, max: BINGO_ADD_SONGS,
+    }).songs;
+    fresh.forEach(s => { s.type = Game.artistInfo(bank[s.id] || {}, artists).type; });
+    return { fresh, bank };
+  }
+
   async function bingoAddSongs() {
     const gs = state.gameState;
     if (!_isBingoHost(gs) || !gs.deckSel || state.bingoAdding) return;
     state.bingoAdding = true;
     _renderBingo(gs);
     try {
-      const { ref, get } = window._fbImports;
-      const [songsSnap, hist, reset, artistsSnap] = await Promise.all([
-        get(ref(getDb(), 'songs')), get(ref(getDb(), 'history')),
-        get(ref(getDb(), 'historyResetAt')), get(ref(getDb(), 'artists')),
-      ]);
-      const bank = songsSnap.val() || {};
-      const artists = artistsSnap.val() || {};
       const deck = Array.isArray(gs.songs) ? gs.songs : Object.values(gs.songs || {});
-      const usedIds = new Set(deck.map(s => s?.id));
-      const usedKeys = new Set(deck.map(s => (bank[s?.id] ? Game.songKey(bank[s.id]) : '')));
-      usedKeys.delete('');
-      // Banque sans les chansons déjà jouées dans cette partie (même vidéo ou même chanson)
-      const songsById = {};
-      for (const [id, e] of Object.entries(bank)) {
-        if (!usedIds.has(id) && !usedKeys.has(Game.songKey(e))) songsById[id] = e;
-      }
-      const sel = gs.deckSel;
-      const selection = Array.isArray(sel.selection) ? sel.selection : Object.values(sel.selection || {});
-      const fresh = Game.buildDeck({
-        songsById, selection, minYear: sel.minYear || Game.MIN_YEAR, maxYear: sel.maxYear || 2100,
-        history: hist.val() || {}, historyResetAt: reset.val() || 0, max: BINGO_ADD_SONGS,
-      }).songs;
+      const { fresh } = await _fetchMoreSongs(deck, gs.deckSel);
       if (!fresh.length) { toast('Toutes les chansons de ces listes sont déjà dans le paquet', 'error'); return; }
-      fresh.forEach(s => { s.type = Game.artistInfo(bank[s.id] || {}, artists).type; });
       const changes = {};
       fresh.forEach((s, k) => { changes[`songs/${deck.length + k}`] = s; });
       if (await _bingoUpdate(changes)) toast(`${fresh.length} chanson${fresh.length > 1 ? 's' : ''} ajoutée${fresh.length > 1 ? 's' : ''}`);
@@ -1719,14 +1733,18 @@ const App = (() => {
         msg = 'Pas 100 % : ajusté en proportion';
       }
     }
-    // % réel de chaque liste cochée, à droite de sa case (rien si aucun % saisi)
-    const shares = Game.pctShares(selection);
+    // % réel de chaque liste cochée, à droite de sa case. Aucun % saisi : part prévue d'après le
+    // nombre de chansons de chaque liste (« ≈ », plus pâle : c'est une estimation)
+    const { minYear, maxYear } = _getCreateSelection();
+    const typed = Game.pctShares(selection);
+    const shares = typed || Game.poolShares(_createData.songs, selection, minYear, maxYear);
     const realOf = {};
     selection.forEach((s, i) => { if (shares) realOf[s.id] = Math.round(shares[i] * 100); });
     document.querySelectorAll('.create-pl-real').forEach(el => {
       const r = realOf[el.dataset.id];
-      el.textContent = r === undefined ? '' : `→ ${r} %`;
+      el.textContent = r === undefined ? '' : typed ? `→ ${r} %` : `≈ ${r} %`;
       el.classList.toggle('zero', r === 0);
+      el.classList.toggle('estimate', !typed && r !== undefined);
     });
     totalEl.textContent = withPct.length ? `${total} %` : '';
     totalEl.className = 'create-pct-total ' + cls;
@@ -1770,9 +1788,360 @@ const App = (() => {
     });
   }
 
+  // ── Tirage de cartes ───────────────────────────────────────
+  // Pour jouer avec un jeu de bingo en carton : l'appli tire une chanson, la fait jouer, puis révèle
+  // tout (titre, artiste, année, décennie, solo / groupe). Un seul appareil, rien dans Firebase
+  // (sauf l'historique des chansons jouées) : recharger la page perd le paquet.
+  // Chrono facultatif : désactivé, lancé au tirage, ou lancé par un bouton ; bips aux 3 dernières secondes.
+
+  const DRAW_PREFS_KEY = 'hitster_draw_prefs';   // { timerMode: 'off'|'draw'|'button', timerSec }
+  const DRAW_TIMER_MODES = ['off', 'draw', 'button'];
+  const DRAW_BEEP_FROM = 3;                      // bips pendant les N dernières secondes
+
+  function _drawPrefs() {
+    let p = {};
+    try { p = JSON.parse(localStorage.getItem(DRAW_PREFS_KEY) || '{}'); } catch {}
+    return {
+      timerMode: DRAW_TIMER_MODES.includes(p.timerMode) ? p.timerMode : 'draw',
+      timerSec: Math.max(5, Math.min(120, parseInt(p.timerSec) || 25)),
+    };
+  }
+  function _saveDrawPrefs(d) {
+    localStorage.setItem(DRAW_PREFS_KEY, JSON.stringify({ timerMode: d.timerMode, timerSec: d.timerSec }));
+  }
+
+  // Marque les cartes qui viennent d'une liste 🎻 cochée (pour afficher la période à la révélation)
+  function _markClassical(songs, bank, sel) {
+    const ids = (Array.isArray(sel.selection) ? sel.selection : Object.values(sel.selection || {}))
+      .map(s => s.id).filter(id => _createData.playlists?.[id]?.classical);
+    songs.forEach(s => { s.classical = ids.some(id => bank[s.id]?.playlists?.[id]); });
+  }
+
+  async function _createDrawGame() {
+    const songs = await _buildDeckFromForm();
+    if (!songs) return;
+    songs.forEach(s => { s.type = Game.artistInfo(_createData.songs[s.id] || {}, _createData.artists).type; });
+    const deckSel = _getCreateSelection();
+    _markClassical(songs, _createData.songs, deckSel);
+    _stopDrawTimer();
+    state.draw = {
+      songs, deckSel,
+      drawn: [],          // cartes tirées, dans l'ordre (la dernière = la carte en cours)
+      revealed: false,
+      adding: false,
+      ..._drawPrefs(),
+    };
+    go('draw');
+    _renderDraw();
+  }
+
+  function _drawCurrent() {
+    const d = state.draw;
+    return d?.drawn.length ? d.drawn[d.drawn.length - 1] : null;
+  }
+
+  // Tire la carte suivante : musique, et chrono si « au tirage »
+  function drawNext() {
+    const d = state.draw;
+    if (!d) return;
+    _drawAudio();   // prépare le son des bips pendant un appui (exigé par les navigateurs)
+    _stopDrawTimer();
+    const song = d.songs[d.drawn.length];
+    if (!song) { _stopDrawVideo(); _renderDraw(); return; }
+    d.drawn.push(song);
+    d.revealed = false;
+    _recordHistory(song.id);
+    _playDrawSong(song);
+    if (d.timerMode === 'draw') _startDrawTimerNow();
+    _renderDraw();
+  }
+
+  function drawReveal() {
+    const d = state.draw;
+    if (!d || !_drawCurrent() || d.revealed) return;
+    d.revealed = true;
+    _stopDrawTimer();
+    _renderDraw();
+  }
+
+  function drawStartTimer() {
+    const d = state.draw;
+    if (!d || !_drawCurrent() || d.revealed) return;
+    _drawAudio();
+    _startDrawTimerNow();
+    _renderDraw();
+  }
+
+  function drawTimerMode(mode) {
+    const d = state.draw;
+    if (!d || !DRAW_TIMER_MODES.includes(mode)) return;
+    d.timerMode = mode;
+    if (mode === 'off') _stopDrawTimer();
+    _saveDrawPrefs(d);
+    _renderDraw();
+  }
+
+  function drawTimerStep(delta) {
+    const d = state.draw;
+    if (!d) return;
+    d.timerSec = Math.max(5, Math.min(120, d.timerSec + delta));
+    _saveDrawPrefs(d);
+    _renderDrawSettings();
+  }
+
+  function drawStopMusic() { _stopDrawVideo(); _renderDraw(); }
+  function drawReplayMusic() { const s = _drawCurrent(); if (s) { _playDrawSong(s); _renderDraw(); } }
+
+  function drawQuit() {
+    const d = state.draw;
+    if (d && d.drawn.length && d.drawn.length < d.songs.length
+      && !confirm('Quitter le tirage ? Le paquet sera perdu.')) return;
+    go('home');
+    state.draw = null;
+  }
+
+  async function drawAddSongs() {
+    const d = state.draw;
+    if (!d || d.adding) return;
+    d.adding = true;
+    _renderDraw();
+    try {
+      const { fresh, bank } = await _fetchMoreSongs(d.songs, d.deckSel);
+      if (!fresh.length) { toast('Toutes les chansons de ces listes sont déjà dans le paquet', 'error'); return; }
+      _markClassical(fresh, bank, d.deckSel);
+      d.songs.push(...fresh);
+      toast(`${fresh.length} chanson${fresh.length > 1 ? 's' : ''} ajoutée${fresh.length > 1 ? 's' : ''}`);
+    } catch (e) {
+      console.error('Ajout de chansons impossible :', e);
+      toast('Ajout de chansons impossible', 'error');
+    } finally {
+      d.adding = false;
+      if (state.draw === d) _renderDraw();
+    }
+  }
+
+  // Musique : lecteur YouTube caché
+  function _playDrawSong(song) {
+    _stopDrawVideo();
+    if (!song?.id) return;
+    const wrap = $('draw-yt');
+    if (window.YT?.Player) {
+      wrap.innerHTML = '<div id="draw-yt-frame"></div>';
+      state.drawYt = new YT.Player('draw-yt-frame', {
+        videoId: song.id, width: '100%', height: '100%',
+        playerVars: { autoplay: 1, start: SONG_START_SEC, rel: 0, playsinline: 1 },
+        events: { onError: e => _onDrawVideoError(song.id, e.data) },
+      });
+    } else {
+      wrap.innerHTML = `<iframe allow="autoplay; encrypted-media"
+        src="https://www.youtube.com/embed/${encodeURIComponent(song.id)}?autoplay=1&start=${SONG_START_SEC}&rel=0"></iframe>`;
+    }
+    state.drawMusicOn = true;
+  }
+
+  function _stopDrawVideo() {
+    try { state.drawYt?.destroy(); } catch {}
+    state.drawYt = null;
+    state.drawMusicOn = false;
+    const w = $('draw-yt');
+    if (w) w.innerHTML = '';
+  }
+
+  // Vidéo refusée par le lecteur : la carte est retirée et on tire la suivante
+  function _onDrawVideoError(videoId, code) {
+    if (![100, 101, 150].includes(code)) return;
+    const d = state.draw;
+    const cur = _drawCurrent();
+    if (!d || d.revealed || cur?.id !== videoId) return;
+    const reason = code === 100 ? 'introuvable ou privée' : 'lecture interdite sur les autres sites';
+    if (_admin.isAdmin) _markUnplayable(videoId, `refusée par le lecteur : ${reason}`);
+    d.drawn.pop();
+    d.songs.splice(d.drawn.length, 1);   // la carte refusée sort du paquet
+    toast('Vidéo indisponible : carte suivante');
+    drawNext();
+  }
+
+  // ── Chrono du tirage ──
+  function _startDrawTimerNow() {
+    const d = state.draw;
+    _stopDrawTimer();
+    state.drawTimer = { end: Date.now() + d.timerSec * 1000, lastSec: null, done: false };
+    state.drawTimer.interval = setInterval(_tickDrawTimer, 100);
+    _tickDrawTimer();
+  }
+
+  function _stopDrawTimer() {
+    if (state.drawTimer?.interval) clearInterval(state.drawTimer.interval);
+    state.drawTimer = null;
+  }
+
+  function _tickDrawTimer() {
+    const t = state.drawTimer;
+    if (!t) return;
+    const left = Math.max(0, Math.ceil((t.end - Date.now()) / 1000));
+    if (left !== t.lastSec) {
+      t.lastSec = left;
+      if (left === 0) {
+        clearInterval(t.interval);
+        t.interval = null;
+        t.done = true;
+        _drawBeep(true);
+        _renderDraw();   // « Temps écoulé ! » (un seul chrono par carte)
+        return;
+      }
+      if (left <= DRAW_BEEP_FROM) _drawBeep(false);
+    }
+    _renderDrawClock();
+  }
+
+  // Un seul AudioContext, créé pendant un appui sur un bouton (sinon le navigateur le garde muet)
+  function _drawAudio() {
+    try {
+      if (!state.drawAc) state.drawAc = new (window.AudioContext || window.webkitAudioContext)();
+      state.drawAc.resume?.();
+    } catch {}
+    return state.drawAc;
+  }
+
+  // Bip fort (3 dernières secondes) ou long buzzer (fin du temps), fabriqués par le navigateur
+  function _drawBeep(final) {
+    const ac = _drawAudio();
+    if (!ac) return;
+    try {
+      const t = ac.currentTime;
+      const tones = final ? [[220, 'sawtooth'], [233, 'sawtooth'], [440, 'square']] : [[1046, 'square']];
+      const dur = final ? 1.2 : 0.18;
+      const vol = final ? 0.35 : 0.5;
+      tones.forEach(([f, type]) => {
+        const o = ac.createOscillator();
+        const g = ac.createGain();
+        o.type = type;
+        o.frequency.value = f;
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(vol, t + 0.01);
+        g.gain.setValueAtTime(vol, t + dur * 0.8);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+        o.connect(g).connect(ac.destination);
+        o.start(t);
+        o.stop(t + dur + 0.05);
+      });
+    } catch {}
+  }
+
+  // ── Affichage du tirage ──
+  function _renderDraw() {
+    const d = state.draw;
+    if (!d) return;
+    const cur = _drawCurrent();
+    const n = d.drawn.length, total = d.songs.length;
+    const finished = n >= total && (!cur || d.revealed);
+
+    $('draw-count').innerHTML = n
+      ? `Carte <b>${n}</b> / ${total}`
+      : `Paquet de <b>${total}</b> carte${total > 1 ? 's' : ''}`;
+
+    // Carte en cours : cachée jusqu'à la révélation, puis tout
+    let card = '';
+    if (!cur) {
+      card = `<div class="draw-face draw-back"><span class="draw-q">🎴</span>
+        <p class="bh-hint">Appuie sur « Tirer une carte » : la musique démarre, la réponse reste cachée.</p></div>`;
+    } else if (!d.revealed) {
+      card = `<div class="draw-face draw-back"><span class="draw-q">🎵</span>
+        <p class="bh-hint">Écoutez… puis « Révéler ».</p></div>`;
+    } else {
+      const decade = cur.year > 0 ? Bingo.decadeLabel(Bingo.decadeOf(cur.year)) : '?';
+      const type = cur.type === 'solo' ? '👤 Solo' : cur.type === 'groupe' ? '👥 Groupe' : '❔ Solo ou groupe : inconnu';
+      const period = cur.classical ? Bingo.periodOf(cur.year) : '';
+      card = `<div class="draw-face draw-front">
+        <div class="draw-year">${cur.year > 0 ? cur.year : '?'}</div>
+        <div class="draw-title">${esc(cur.title || '')}</div>
+        <div class="draw-artist">${esc(cur.artist || '')}</div>
+        <div class="draw-chips">
+          <span class="draw-chip">${esc(decade)}</span>
+          <span class="draw-chip">${type}</span>
+          ${period ? `<span class="draw-chip">🎻 ${esc(period)} (${esc(Bingo.periodRange(period))})</span>` : ''}
+        </div>
+      </div>`;
+    }
+    $('draw-card').innerHTML = card;
+
+    // Boutons
+    const acts = [];
+    if (finished) {
+      acts.push(`<p class="bh-big">🏁 Fin du paquet</p>`);
+      acts.push(`<button class="btn-primary" onclick="App.drawAddSongs()" ${d.adding ? 'disabled' : ''}>
+        ${d.adding ? 'Ajout…' : `➕ Ajouter ${BINGO_ADD_SONGS} chansons`}</button>`);
+      acts.push(`<button class="btn-secondary" onclick="App.drawQuit()">Terminer</button>`);
+    } else if (!cur || d.revealed) {
+      acts.push(`<button class="btn-primary draw-main-btn" onclick="App.drawNext()">🎴 ${cur ? 'Tirer la suivante' : 'Tirer une carte'}</button>`);
+    } else {
+      if (d.timerMode === 'button' && !state.drawTimer) {
+        acts.push(`<button class="btn-secondary" onclick="App.drawStartTimer()">⏱ Lancer le chrono</button>`);
+      }
+      acts.push(`<button class="btn-primary draw-main-btn" onclick="App.drawReveal()">👁 Révéler</button>`);
+    }
+    if (cur && !finished) {
+      acts.push(state.drawMusicOn
+        ? `<button class="btn-secondary" onclick="App.drawStopMusic()">⏹ Arrêter la musique</button>`
+        : `<button class="btn-secondary" onclick="App.drawReplayMusic()">🔊 Réécouter</button>`);
+    }
+    $('draw-actions').innerHTML = acts.join('');
+
+    _renderDrawClock();
+    _renderDrawSettings();
+
+    // Historique : les cartes déjà révélées (la carte en cours seulement après la révélation)
+    const shown = d.revealed ? d.drawn : d.drawn.slice(0, -1);
+    $('draw-history').innerHTML = shown.length ? `
+      <details class="draw-hist">
+        <summary>Cartes tirées (${shown.length})</summary>
+        <ol reversed>${shown.slice().reverse().map(s => `
+          <li><b>${s.year > 0 ? s.year : '?'}</b> · ${esc(s.title || '')} — ${esc(s.artist || '')}
+            <span class="draw-hist-type">${s.type === 'solo' ? '👤' : s.type === 'groupe' ? '👥' : ''}</span></li>`).join('')}
+        </ol>
+      </details>` : '';
+    // Garder l'historique ouvert d'une carte à l'autre
+    const det = $('draw-history').querySelector('details');
+    if (det) {
+      det.open = !!state.drawHistOpen;
+      det.addEventListener('toggle', () => { state.drawHistOpen = det.open; });
+    }
+  }
+
+  function _renderDrawClock() {
+    const el = $('draw-clock');
+    if (!el) return;
+    const t = state.drawTimer;
+    if (!t) { el.innerHTML = ''; el.className = 'draw-clock'; return; }
+    const left = Math.max(0, Math.ceil((t.end - Date.now()) / 1000));
+    el.className = 'draw-clock' + (t.done ? ' done' : left <= DRAW_BEEP_FROM ? ' urgent' : '');
+    el.innerHTML = t.done ? '⏰ Temps écoulé !' : `⏱ ${left}`;
+  }
+
+  function _renderDrawSettings() {
+    const d = state.draw;
+    if (!d) return;
+    const opt = (v, label) => `<label class="mode-opt">
+      <input type="radio" name="draw-timer-mode" value="${v}" ${d.timerMode === v ? 'checked' : ''}
+        onchange="App.drawTimerMode('${v}')" /><span>${label}</span></label>`;
+    $('draw-settings').innerHTML = `
+      <label class="field-label">Chrono</label>
+      <div class="mode-toggle">${opt('off', 'Désactivé')}${opt('draw', 'Au tirage')}${opt('button', 'Au bouton')}</div>
+      ${d.timerMode === 'off' ? '' : `
+      <div class="draw-sec">
+        <div class="stepper">
+          <button onclick="App.drawTimerStep(-5)">−</button>
+          <span>${d.timerSec}</span>
+          <button onclick="App.drawTimerStep(5)">+</button>
+        </div>
+        <span class="bh-hint">secondes · bips aux ${DRAW_BEEP_FROM} dernières</span>
+      </div>`}`;
+  }
+
   // ── Create game ────────────────────────────────────────────
   async function createGame() {
     if (_gameKind() === 'bingo') { await _createBingoGame(); return; }
+    if (_gameKind() === 'draw') { await _createDrawGame(); return; }
     const name = $('host-name').value.trim();
     const mode = document.querySelector('input[name="game-mode"]:checked')?.value || 'multi';
     _rememberName(name);
@@ -4016,6 +4385,7 @@ const App = (() => {
     spinBingo, bingoResume, bingoReplayMusic, bingoReveal,
     bingoSetDraft, bingoChoose, bingoFinish, bingoTapCell, bingoJoker, bingoBonus, bingoRemove,
     bingoAnnounce, bingoEnd, bingoReplay, bingoAddSongs, bingoSetting, bingoToggleFix, bingoFixYear, bingoToggleOpen, bingoStopMusic, bingoJokerMode, onBingoJokerModeChange, bingoMusicMode,
+    drawNext, drawReveal, drawStartTimer, drawTimerMode, drawTimerStep, drawStopMusic, drawReplayMusic, drawAddSongs, drawQuit,
     addLocalPlayer, startLocalGame, localReady,
     drawCard, _place, cancelCard,
     toggleYearCorrection, applyYearCorrection, resultNext,
